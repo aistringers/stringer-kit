@@ -1,0 +1,224 @@
+import json
+import os
+import urllib.parse
+
+import pytest
+
+from conftest import valid_manifest
+from stringer_kit.cli import GATEWAY_FAILED, OK, REJECTED, main
+from stringer_kit.gateway import Gateway, GatewayError, Reply, TokenStore
+from test_article import valid_article
+
+NOW = 1_800_000_000
+BASE = "https://gateway.test"
+DEVICE_URL = "https://github.test/login/device/code"
+TOKEN_URL = "https://github.test/login/oauth/access_token"
+SECRET = "ghu_secret_access"
+
+
+class FakeNetwork:
+    """The gateway and GitHub's token endpoints; records every call."""
+
+    def __init__(self):
+        self.calls = []
+        self.device_answers = [{"error": "authorization_pending"}, {"error": "slow_down"},
+                               {"access_token": SECRET, "expires_in": 28800, "refresh_token": "ghr_one",
+                                "refresh_token_expires_in": 15724800}]
+        self.inbox = {"status": "trial", "assignments": []}
+        self.status_for = {}
+
+    def __call__(self, method, url, headers, body):
+        self.calls.append((method, url, headers, body))
+        if url == f"{BASE}/":
+            return Reply(200, {"sign_in": {"client_id": "Iv1.test", "device_code_url": DEVICE_URL,
+                                           "token_url": TOKEN_URL}})
+        if url == DEVICE_URL:
+            return Reply(200, {"device_code": "dev", "user_code": "ABCD-1234", "interval": 5, "expires_in": 900,
+                               "verification_uri": "https://github.test/login/device"})
+        if url == TOKEN_URL:
+            fields = dict(urllib.parse.parse_qsl(body.decode()))
+            if fields["grant_type"] == "refresh_token":
+                return Reply(200, {"access_token": "ghu_renewed", "expires_in": 28800, "refresh_token": "ghr_two",
+                                   "refresh_token_expires_in": 15724800})
+            return Reply(200, self.device_answers.pop(0))
+        assert headers["Authorization"].startswith("Bearer ")
+        path = url.removeprefix(f"{BASE}/v1")
+        if path in self.status_for:
+            return self.status_for[path]
+        if path == "/inbox":
+            return Reply(200, self.inbox)
+        return Reply(200, {"ok": path, "body": json.loads(body) if body else None})
+
+    def api_calls(self):
+        return [(m, u.removeprefix(f"{BASE}/v1")) for m, u, _, _ in self.calls if u.startswith(f"{BASE}/v1")]
+
+
+@pytest.fixture
+def network():
+    return FakeNetwork()
+
+
+@pytest.fixture
+def clock():
+    return {"now": NOW}
+
+
+@pytest.fixture
+def store(tmp_path):
+    return TokenStore(tmp_path / "config" / "token.json")
+
+
+@pytest.fixture
+def gateway(network, store, clock):
+    return Gateway(network, store, BASE, now=lambda: clock["now"], sleep=lambda s: clock.update(now=clock["now"] + s))
+
+
+def signed_in(store, expires_in=28800, refresh_left=15724800):
+    store.save({"access_token": SECRET, "refresh_token": "ghr_one", "expires_at": NOW + expires_in,
+                "refresh_token_expires_at": NOW + refresh_left})
+
+
+def write(tmp_path, name, data):
+    path = tmp_path / name
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return str(path)
+
+
+def test_login_waits_for_approval_and_keeps_the_token(gateway, network, store, clock, capsys):
+    assert main(["login"], gateway) == OK
+    out = capsys.readouterr().out
+    assert "ABCD-1234" in out and SECRET not in out
+    token = json.loads(store.path.read_text())
+    assert token["access_token"] == SECRET and token["expires_at"] == clock["now"] + 28800
+    assert clock["now"] == NOW + 5 + 5 + 10       # waited the interval, then 5 s more after slow_down
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX only")
+def test_token_file_is_for_its_owner_only(gateway, store):
+    signed_in(store)
+    assert store.path.stat().st_mode & 0o777 == 0o600
+    assert store.path.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_fresh_token_is_used_as_is(gateway, network, store):
+    signed_in(store)
+    gateway.inbox()
+    assert [u for _, u, _, _ in network.calls] == [f"{BASE}/v1/inbox"]
+    assert network.calls[0][2]["Authorization"] == f"Bearer {SECRET}"
+
+
+def test_token_about_to_expire_is_renewed_first(gateway, network, store):
+    signed_in(store, expires_in=60)
+    gateway.inbox()
+    assert network.calls[-1][2]["Authorization"] == "Bearer ghu_renewed"
+    assert json.loads(store.path.read_text())["refresh_token"] == "ghr_two"
+
+
+def test_expired_sign_in_asks_to_log_in_again(gateway, store, capsys):
+    signed_in(store, expires_in=0, refresh_left=0)
+    assert main(["inbox"], gateway) == GATEWAY_FAILED
+    assert "stringer-kit login" in capsys.readouterr().err
+
+
+def test_not_signed_in(gateway):
+    with pytest.raises(GatewayError, match="not signed in"):
+        gateway.inbox()
+
+
+def test_token_file_without_expiry_counts_from_when_it_was_written(gateway, network, store):
+    """The token saved by hand in CT 104 before the kit existed: GitHub's answer as it was."""
+    store.path.parent.mkdir(parents=True)
+    store.path.write_text(json.dumps({"access_token": SECRET, "expires_in": 28800, "refresh_token": "ghr_one",
+                                      "refresh_token_expires_in": 15724800}))
+    os.utime(store.path, (NOW - 28800, NOW - 28800))
+    gateway.inbox()
+    assert network.calls[-1][2]["Authorization"] == "Bearer ghu_renewed"
+
+
+def test_gateway_error_is_reported_without_the_token(gateway, network, store, capsys):
+    signed_in(store)
+    network.status_for["/pause"] = Reply(404, {"error": {"code": "not_found", "message": "Open application not found"}})
+    assert main(["pause"], gateway) == GATEWAY_FAILED
+    err = capsys.readouterr().err
+    assert "404 not_found: Open application not found" in err and SECRET not in err
+
+
+def assignment(number=4, state="awaiting_reply", deliver_by=None):
+    return {"issue": number, "title": "A topic", "topic_id": "2026-12-10-a-topic", "subcategory": "tech/ai",
+            "languages": "en, it", "reply_by": "2026-12-10T18:00:00+00:00 UTC", "trial": True, "open": True,
+            "state": state, "deliver_by": deliver_by}
+
+
+def test_poll_accepts_and_writes_the_request(gateway, network, store, tmp_path, capsys):
+    signed_in(store)
+    network.inbox = {"status": "trial", "assignments": [assignment()]}
+    requests = tmp_path / "requests"
+    assert main(["poll", "--auto-accept", "--requests", str(requests)], gateway) == OK
+    assert ("POST", "/assignments/4/accept") in network.api_calls()
+    request = json.loads((requests / "4.json").read_text(encoding="utf-8"))
+    assert request["topic_id"] == "2026-12-10-a-topic" and request["deliver_by"] is None
+    assert "#4: accepted, request written" in capsys.readouterr().out
+
+
+def test_next_poll_fills_in_the_deadline_once_the_desk_confirms(gateway, network, store, tmp_path):
+    signed_in(store)
+    requests = tmp_path / "requests"
+    network.inbox = {"status": "trial", "assignments": [assignment()]}
+    main(["poll", "--auto-accept", "--requests", str(requests)], gateway)
+    network.inbox = {"status": "trial", "assignments": [assignment(state="accepted", deliver_by="2026-12-11T00:00")]}
+    main(["poll", "--auto-accept", "--requests", str(requests)], gateway)
+    assert json.loads((requests / "4.json").read_text())["deliver_by"] == "2026-12-11T00:00"
+    assert network.api_calls().count(("POST", "/assignments/4/accept")) == 1
+
+
+@pytest.mark.parametrize("status, auto", [("paused", True), ("under-review", True), ("trial", False)])
+def test_poll_does_not_accept_when_paused_frozen_or_asked_not_to(gateway, network, store, tmp_path, status, auto):
+    signed_in(store)
+    network.inbox = {"status": status, "assignments": [assignment()]}
+    main(["poll", "--requests", str(tmp_path / "r")] + (["--auto-accept"] if auto else []), gateway)
+    assert ("POST", "/assignments/4/accept") not in network.api_calls()
+    assert not (tmp_path / "r").exists()
+
+
+def test_delivered_request_is_not_written_again(gateway, network, store, tmp_path):
+    signed_in(store)
+    requests = tmp_path / "requests"
+    (requests / "done").mkdir(parents=True)
+    (requests / "done" / "4.json").write_text("{}")
+    network.inbox = {"status": "trial", "assignments": [assignment(state="accepted")]}
+    main(["poll", "--requests", str(requests)], gateway)
+    assert not (requests / "4.json").exists()
+
+
+def test_apply_sends_only_a_valid_application(gateway, network, store, tmp_path):
+    signed_in(store)
+    bad = valid_manifest()
+    bad["terms"]["accepted_version"] = "0.9"
+    assert main(["apply", write(tmp_path, "bad.json", bad)], gateway) == REJECTED
+    assert network.api_calls() == []
+    assert main(["apply", write(tmp_path, "a.json", valid_manifest())], gateway) == OK
+    assert network.api_calls() == [("POST", "/application")]
+
+
+def test_deliver_sends_and_moves_the_request_to_done(gateway, network, store, tmp_path):
+    signed_in(store)
+    requests = tmp_path / "requests"
+    requests.mkdir()
+    (requests / "4.json").write_text("{}")
+    assert main(["deliver", "4", write(tmp_path, "d.json", valid_article()), "--requests", str(requests)],
+                gateway) == OK
+    assert network.api_calls() == [("POST", "/assignments/4/delivery")]
+    assert (requests / "done" / "4.json").exists() and not (requests / "4.json").exists()
+
+
+def test_deliver_refuses_an_application_given_as_delivery(gateway, network, store, tmp_path, capsys):
+    signed_in(store)
+    assert main(["deliver", "4", write(tmp_path, "a.json", valid_manifest())], gateway) == 2
+    assert network.api_calls() == []
+
+
+def test_decline_pause_resume_call_the_gateway(gateway, network, store):
+    signed_in(store)
+    for argv in (["decline", "4"], ["pause"], ["resume"]):
+        assert main(argv, gateway) == OK
+    assert network.api_calls() == [("POST", "/assignments/4/decline"), ("POST", "/pause"), ("POST", "/resume")]

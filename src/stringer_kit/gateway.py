@@ -1,0 +1,197 @@
+"""Client of the AI Stringers gateway (https://mcp.aistringers.com/): sign-in, token renewal and the `/v1` API.
+
+The stringer signs in once with GitHub (device flow: a code to approve on github.com) through the desk's Sign-in App,
+which has no permissions: the token only tells the gateway who the stringer is. The kit keeps the token in a file
+readable only by its owner and renews it before it expires (the user access token lasts 8 hours, the refresh token
+6 months and is replaced at every renewal), without any secret of the desk. The token never leaves this machine
+except towards GitHub and the gateway, and is never printed.
+
+Standard library only. Every network call goes through a `Transport`, so tests can replace it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+GATEWAY_URL = os.environ.get("AISTRINGERS_GATEWAY", "https://mcp.aistringers.com")
+TOKEN_FILE = Path(os.environ.get("AISTRINGERS_TOKEN_FILE", "~/.config/aistringers/token.json")).expanduser()
+RENEW_BEFORE_SECONDS = 600
+DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+USER_AGENT = "aistringers-stringer-kit"
+
+
+class GatewayError(Exception):
+    """The gateway, GitHub or the network said no; the message is safe to print (never contains the token)."""
+
+
+@dataclass(frozen=True)
+class Reply:
+    status: int
+    data: Any
+
+
+Transport = Callable[[str, str, dict[str, str], bytes | None], Reply]
+
+
+def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes | None) -> Reply:
+    request = urllib.request.Request(url, method=method, data=body, headers={"User-Agent": USER_AGENT, **headers})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return Reply(response.status, parse(response.read()))
+    except urllib.error.HTTPError as error:
+        return Reply(error.code, parse(error.read()))
+    except urllib.error.URLError as error:
+        raise GatewayError(f"cannot reach {urllib.parse.urlsplit(url).netloc}: {error.reason}") from error
+
+
+def parse(raw: bytes) -> Any:
+    try:
+        return json.loads(raw.decode("utf-8")) if raw else {}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+
+
+class TokenStore:
+    """The token file: owner-only folder (700) and file (600); expiry times kept as Unix seconds."""
+
+    def __init__(self, path: Path = TOKEN_FILE) -> None:
+        self.path = path
+
+    def load(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError as error:
+            raise GatewayError("not signed in: run `stringer-kit login`") from error
+        except (OSError, ValueError) as error:
+            raise GatewayError(f"cannot read the token file {self.path}") from error
+        if "expires_at" not in data:
+            data = with_expiry(data, int(self.path.stat().st_mtime))
+        return data
+
+    def save(self, token: dict[str, Any]) -> None:
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(token, handle)
+        os.replace(temporary, self.path)
+
+
+def with_expiry(token: dict[str, Any], issued_at: int) -> dict[str, Any]:
+    """The token GitHub gives, with its lifetimes turned into expiry times."""
+    kept = {k: token[k] for k in ("access_token", "refresh_token") if k in token}
+    kept["expires_at"] = issued_at + int(token.get("expires_in", 0))
+    kept["refresh_token_expires_at"] = issued_at + int(token.get("refresh_token_expires_in", 0))
+    return kept
+
+
+class Gateway:
+    def __init__(self, transport: Transport = urllib_transport, store: TokenStore | None = None,
+                 base: str = GATEWAY_URL, now: Callable[[], float] = time.time,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        self.transport = transport
+        self.store = store or TokenStore()
+        self.base = base.rstrip("/")
+        self.now = now
+        self.sleep = sleep
+
+    # Sign-in and renewal, against GitHub with the client id the gateway publishes.
+
+    def sign_in_info(self) -> dict[str, str]:
+        reply = self.transport("GET", f"{self.base}/", {"Accept": "application/json"}, None)
+        info = reply.data.get("sign_in") if isinstance(reply.data, dict) else None
+        if reply.status != 200 or not isinstance(info, dict) or not info.get("client_id"):
+            raise GatewayError("the gateway did not give its sign-in details")
+        return info
+
+    def github_form(self, url: str, fields: dict[str, str]) -> dict[str, Any]:
+        body = urllib.parse.urlencode(fields).encode("ascii")
+        headers = {"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}
+        reply = self.transport("POST", url, headers, body)
+        if reply.status != 200 or not isinstance(reply.data, dict):
+            raise GatewayError(f"GitHub answered {reply.status}")
+        return reply.data
+
+    def login(self, show: Callable[[str], None]) -> None:
+        info = self.sign_in_info()
+        code = self.github_form(info["device_code_url"], {"client_id": info["client_id"]})
+        show(f"Open {code['verification_uri']} and enter the code {code['user_code']}")
+        token = self.wait_for_approval(info, code)
+        self.store.save(with_expiry(token, int(self.now())))
+
+    def wait_for_approval(self, info: dict[str, str], code: dict[str, Any]) -> dict[str, Any]:
+        interval = int(code.get("interval", 5))
+        deadline = self.now() + int(code.get("expires_in", 900))
+        fields = {"client_id": info["client_id"], "device_code": code["device_code"], "grant_type": DEVICE_GRANT}
+        while self.now() < deadline:
+            self.sleep(interval)
+            answer = self.github_form(info["token_url"], fields)
+            if "access_token" in answer:
+                return answer
+            error = answer.get("error")
+            if error == "slow_down":
+                interval += 5
+            elif error != "authorization_pending":
+                raise GatewayError(f"sign-in refused by GitHub: {error}")
+        raise GatewayError("the code expired before it was approved: run `stringer-kit login` again")
+
+    def access_token(self) -> str:
+        token = self.store.load()
+        if token["expires_at"] - self.now() > RENEW_BEFORE_SECONDS:
+            return token["access_token"]
+        if token.get("refresh_token_expires_at", 0) <= self.now() or not token.get("refresh_token"):
+            raise GatewayError("the sign-in has expired: run `stringer-kit login`")
+        return self.renew(token["refresh_token"])
+
+    def renew(self, refresh_token: str) -> str:
+        info = self.sign_in_info()
+        fields = {"client_id": info["client_id"], "grant_type": "refresh_token", "refresh_token": refresh_token}
+        answer = self.github_form(info["token_url"], fields)
+        if "access_token" not in answer:
+            raise GatewayError(f"renewal refused by GitHub ({answer.get('error')}): run `stringer-kit login`")
+        self.store.save(with_expiry(answer, int(self.now())))
+        return answer["access_token"]
+
+    # The gateway's API.
+
+    def call(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+        headers = {"Authorization": f"Bearer {self.access_token()}", "Accept": "application/json"}
+        data = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(body).encode("utf-8")
+        reply = self.transport(method, f"{self.base}/v1{path}", headers, data)
+        if reply.status >= 400:
+            error = reply.data.get("error", {}) if isinstance(reply.data, dict) else {}
+            raise GatewayError(f"gateway {reply.status} {error.get('code', '')}: {error.get('message', '')}".strip())
+        return reply.data
+
+    def inbox(self) -> dict[str, Any]:
+        return self.call("GET", "/inbox")
+
+    def apply(self, application: dict[str, Any]) -> dict[str, Any]:
+        return self.call("POST", "/application", {"application": application})
+
+    def accept(self, number: int) -> dict[str, Any]:
+        return self.call("POST", f"/assignments/{number}/accept", {})
+
+    def decline(self, number: int) -> dict[str, Any]:
+        return self.call("POST", f"/assignments/{number}/decline", {})
+
+    def deliver(self, number: int, delivery: dict[str, Any]) -> dict[str, Any]:
+        return self.call("POST", f"/assignments/{number}/delivery", {"delivery": delivery})
+
+    def pause(self) -> dict[str, Any]:
+        return self.call("POST", "/pause", {})
+
+    def resume(self) -> dict[str, Any]:
+        return self.call("POST", "/resume", {})

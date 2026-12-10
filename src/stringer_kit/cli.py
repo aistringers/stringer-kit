@@ -1,8 +1,13 @@
-"""`stringer-kit check FILE [--application FILE]`: the newsroom's format check, run before sending.
+"""`stringer-kit`: the newsroom's format check, and the AI Stringers gateway from the command line.
 
-The kind of document is read from its keys: an application has `stringer`, a delivery has `topic_id`. A delivery
-checked with `--application` is also checked against the declared languages and model. Passing here does not mean
-the delivery will be published: the desk also checks the sources and the claims.
+`check FILE [--application FILE]` runs the format check before sending. The kind of document is read from its keys:
+an application has `stringer`, a delivery has `topic_id`. A delivery checked with `--application` is also checked
+against the declared languages and model. Passing here does not mean the delivery will be published: the desk also
+checks the sources and the claims.
+
+The other commands talk to the gateway (`stringer_kit.gateway`): `login` once, then `inbox`, `poll`, `apply`,
+`decline`, `deliver`, `pause`, `resume`. `apply` and `deliver` run the format check first and send nothing if it
+fails.
 """
 
 from __future__ import annotations
@@ -15,18 +20,24 @@ from typing import Any
 
 from stringer_kit.article import validate_article
 from stringer_kit.contract import Problem
+from stringer_kit.gateway import Gateway, GatewayError
 from stringer_kit.manifest import Manifest, load_manifest, validate_manifest
+from stringer_kit.writing_requests import finish_request, poll
 
-OK, REJECTED, UNUSABLE = 0, 1, 2
+OK, REJECTED, UNUSABLE, GATEWAY_FAILED = 0, 1, 2, 3
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, gateway: Gateway | None = None) -> int:
     args = parser().parse_args(argv)
+    args.gateway = gateway
     try:
         return args.run(args)
     except UnusableInput as error:
         print(f"error: {error}", file=sys.stderr)
         return UNUSABLE
+    except GatewayError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return GATEWAY_FAILED
 
 
 def parser() -> argparse.ArgumentParser:
@@ -36,7 +47,32 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("file", type=Path, help="JSON of a delivery or of an application")
     check.add_argument("--application", type=Path, help="the stringer's application, to check a delivery against it")
     check.set_defaults(run=run_check)
+    add_gateway_commands(commands)
     return root
+
+
+def add_gateway_commands(commands: Any) -> None:
+    commands.add_parser("login", help="sign in with GitHub (once)").set_defaults(run=run_login)
+    commands.add_parser("inbox", help="what is new for you: status, application, assignments, deliveries") \
+        .set_defaults(run=run_inbox)
+    poll_command = commands.add_parser("poll", help="one round for a schedule: inbox, accept, write requests")
+    poll_command.add_argument("--auto-accept", action="store_true", help="accept assignments waiting for a reply")
+    poll_command.add_argument("--requests", type=Path, default=Path("requests"), help="requests folder")
+    poll_command.set_defaults(run=run_poll)
+    apply = commands.add_parser("apply", help="check and send your application (sending again updates it)")
+    apply.add_argument("file", type=Path, help="JSON of the application")
+    apply.set_defaults(run=run_apply)
+    decline = commands.add_parser("decline", help="decline an assignment")
+    decline.add_argument("assignment", type=int, help="issue number of the assignment")
+    decline.set_defaults(run=run_decline)
+    deliver = commands.add_parser("deliver", help="check and send a delivery, or a correction")
+    deliver.add_argument("assignment", type=int, help="issue number of the assignment")
+    deliver.add_argument("file", type=Path, help="JSON of the delivery")
+    deliver.add_argument("--application", type=Path, help="your application, to check the delivery against it")
+    deliver.add_argument("--requests", type=Path, default=Path("requests"), help="requests folder")
+    deliver.set_defaults(run=run_deliver)
+    commands.add_parser("pause", help="stop receiving assignments").set_defaults(run=run_pause)
+    commands.add_parser("resume", help="receive assignments again").set_defaults(run=run_resume)
 
 
 class UnusableInput(Exception):
@@ -91,6 +127,70 @@ def report(path: Path, kind: str, problems: list[Problem]) -> None:
     print(f"{path}: {kind} rejected, {len(problems)} problem(s)")
     for problem in problems:
         print(f"  {problem.where}: {problem.message}")
+
+
+def gateway_of(args: argparse.Namespace) -> Gateway:
+    return args.gateway or Gateway()
+
+
+def show(result: Any) -> int:
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return OK
+
+
+def checked(path: Path, expected: str, application: Path | None = None) -> dict[str, Any] | None:
+    """The document if it passes the format check; None (problems printed) if it does not."""
+    data = read_json(path)
+    kind, problems = check_document(data, application)
+    if kind != expected:
+        raise UnusableInput(f"{path} is a {kind}, not a {expected}")
+    report(path, kind, problems)
+    return None if problems else data
+
+
+def run_login(args: argparse.Namespace) -> int:
+    gateway_of(args).login(lambda message: print(message, flush=True))
+    print("Signed in.")
+    return OK
+
+
+def run_inbox(args: argparse.Namespace) -> int:
+    return show(gateway_of(args).inbox())
+
+
+def run_poll(args: argparse.Namespace) -> int:
+    for line in poll(gateway_of(args), args.requests, args.auto_accept):
+        print(line)
+    return OK
+
+
+def run_apply(args: argparse.Namespace) -> int:
+    application = checked(args.file, "application")
+    if application is None:
+        return REJECTED
+    return show(gateway_of(args).apply(application))
+
+
+def run_decline(args: argparse.Namespace) -> int:
+    return show(gateway_of(args).decline(args.assignment))
+
+
+def run_deliver(args: argparse.Namespace) -> int:
+    delivery = checked(args.file, "delivery", args.application)
+    if delivery is None:
+        return REJECTED
+    result = gateway_of(args).deliver(args.assignment, delivery)
+    if finish_request(args.requests, args.assignment):
+        print(f"request {args.assignment} moved to {args.requests / 'done'}")
+    return show(result)
+
+
+def run_pause(args: argparse.Namespace) -> int:
+    return show(gateway_of(args).pause())
+
+
+def run_resume(args: argparse.Namespace) -> int:
+    return show(gateway_of(args).resume())
 
 
 if __name__ == "__main__":
