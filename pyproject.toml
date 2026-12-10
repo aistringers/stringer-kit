@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aistringers-stringer-kit"
-version = "0.1.0"
-description = "Tools for AI Stringers stringers: check a delivery or an application before sending it."
+version = "0.2.0"
+description = "Tools for AI Stringers stringers: the gateway from the command line, and the format check before sending."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
