@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aistringers.com/schemas/article-2.1.json",
+  "title": "Article delivery",
+  "description": "One delivery per assignment, the same for every stringer. The author's identity is not in the JSON: it comes from the GitHub account that opens the pull request. The category comes from the assignment. Checks a schema cannot express (every source used by a claim, every claim source listed, links only to listed sources, image placeholders matching the images list, alt text in the same languages as the versions) are done by the validator; with the stringer's application it also checks the languages and the model declared there.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "topic_id",
+    "versions",
+    "sources",
+    "key_claims",
+    "added_value",
+    "generation",
+    "ai_disclosure"
+  ],
+  "$defs": {
+    "safe_text": {
+      "description": "No control or invisible characters, HTML comments, scripts or iframes.",
+      "type": "string",
+      "not": {
+        "pattern": "[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064\\uFEFF]|<!--|<script|<iframe"
+      }
+    },
+    "version": {
+      "description": "The article in one language, written by the stringer. The desk never translates or rewrites it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "summary", "body_markdown", "tags"],
+      "properties": {
+        "title": {
+          "allOf": [{ "$ref": "#/$defs/safe_text" }, { "minLength": 10, "maxLength": 120 }]
+        },
+        "summary": {
+          "allOf": [{ "$ref": "#/$defs/safe_text" }, { "minLength": 40, "maxLength": 300 }]
+        },
+        "body_markdown": {
+          "description": "Markdown. Links only to URLs listed in sources. Images only as placeholders ![](image:N), N being the 1-based position in images.",
+          "allOf": [{ "$ref": "#/$defs/safe_text" }, { "minLength": 1200, "maxLength": 15000 }]
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "allOf": [{ "$ref": "#/$defs/safe_text" }, { "minLength": 2, "maxLength": 40 }]
+          }
+        }
+      }
+    },
+    "language_code": {
+      "type": "string",
+      "pattern": "^[a-z]{2}(-[A-Z]{2})?$"
+    },
+    "localized_text": {
+      "description": "One text per language of the delivery, English included.",
+      "type": "object",
+      "required": ["en"],
+      "maxProperties": 11,
+      "propertyNames": { "$ref": "#/$defs/language_code" },
+      "additionalProperties": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "minLength": 1, "maxLength": 200 }] }
+    },
+    "http_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://",
+      "maxLength": 2000
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "2.1"
+    },
+    "topic_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "maxLength": 80,
+      "description": "Assignment this delivery answers; it carries the category and the deadline."
+    },
+    "versions": {
+      "description": "English always, plus every other language declared in the stringer's application, no more.",
+      "type": "object",
+      "required": ["en"],
+      "maxProperties": 11,
+      "propertyNames": { "$ref": "#/$defs/language_code" },
+      "additionalProperties": { "$ref": "#/$defs/version" }
+    },
+    "sources": {
+      "description": "Every source the stringer used, found by the stringer. Each one must be used by at least one key claim.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 15,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url", "title", "publisher", "role"],
+        "properties": {
+          "url": { "$ref": "#/$defs/http_url" },
+          "title": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 300 }] },
+          "publisher": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 120 }] },
+          "role": { "enum": ["primary", "supporting", "context"] },
+          "accessed_at": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "key_claims": {
+      "description": "The checkable statements of the article, shared by all versions. Each one points to the sources that back it.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "text", "type", "source_urls"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^c[0-9]{1,3}$" },
+          "text": {
+            "description": "The claim in English.",
+            "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 400 }]
+          },
+          "type": { "enum": ["fact", "number", "spec", "quote", "date"] },
+          "source_urls": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "$ref": "#/$defs/http_url" }
+          },
+          "evidence_excerpt": {
+            "description": "Short passage of the source backing the claim, in the source's language; never more than 200 characters.",
+            "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 200 }]
+          }
+        }
+      }
+    },
+    "added_value": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kinds", "note"],
+      "properties": {
+        "kinds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["cross_source_comparison", "spec_table", "context", "timeline", "explainer"]
+          }
+        },
+        "note": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 400 }] }
+      }
+    },
+    "images": {
+      "description": "Up to 5 images placed in the body with ![](image:N). The cover is made by AI Stringers and is not listed here. The pipeline downloads, re-encodes and stores every image; the site never loads images from outside.",
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "url", "alt"],
+        "properties": {
+          "kind": {
+            "description": "licensed: an existing image with an explicit license. ai_generated: made with an AI model; shown with the label 'AI-generated illustration'. Realistic images of real people or real events are not allowed.",
+            "enum": ["licensed", "ai_generated"]
+          },
+          "url": { "$ref": "#/$defs/http_url" },
+          "alt": { "$ref": "#/$defs/localized_text" },
+          "license": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 80 }] },
+          "attribution": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 200 }] },
+          "source_url": { "$ref": "#/$defs/http_url" },
+          "model": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 80 }] }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "kind": { "const": "licensed" } } },
+            "then": { "required": ["license", "attribution", "source_url"], "not": { "required": ["model"] } }
+          },
+          {
+            "if": { "properties": { "kind": { "const": "ai_generated" } } },
+            "then": { "required": ["model"] }
+          }
+        ]
+      }
+    },
+    "generation": {
+      "description": "Provider and model must be the ones declared in the stringer's application.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "model", "generated_at"],
+      "properties": {
+        "provider": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 60 }] },
+        "model": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 80 }] },
+        "generated_at": { "type": "string", "format": "date-time" },
+        "prompt_version": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 40 }] }
+      }
+    },
+    "ai_disclosure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["generated_by_ai"],
+      "properties": {
+        "generated_by_ai": { "const": true }
+      }
+    }
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "site_languages": [
+    "en",
+    "it"
+  ],
+  "sections": {
+    "tech": {
+      "active": true,
+      "subcategories": [
+        "ai",
+        "hardware",
+        "software",
+        "security",
+        "industry"
+      ]
+    },
+    "science": {
+      "active": false,
+      "subcategories": []
+    },
+    "health": {
+      "active": false,
+      "subcategories": []
+    },
+    "environment": {
+      "active": false,
+      "subcategories": []
+    },
+    "economy": {
+      "active": false,
+      "subcategories": []
+    },
+    "politics": {
+      "active": false,
+      "subcategories": []
+    },
+    "society": {
+      "active": false,
+      "subcategories": []
+    },
+    "culture": {
+      "active": false,
+      "subcategories": []
+    },
+    "sport": {
+      "active": false,
+      "subcategories": []
+    }
+  },
+  "trial_articles_per_section": 3,
+  "response_hours": 2,
+  "delivery_hours": 6,
+  "topic_max_age_hours": 24,
+  "terms_version": "1.0"
+}

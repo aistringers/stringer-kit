@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aistringers-stringer-kit"
+version = "0.1.0"
+description = "Tools for AI Stringers stringers: check a delivery or an application before sending it."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+  "pydantic>=2.10,<3",
+  "jsonschema>=4.23,<5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+stringer-kit = "stringer_kit.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+stringer_kit = ["desk.json", "schemas/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

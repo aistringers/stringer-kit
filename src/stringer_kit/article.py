@@ -1,0 +1,219 @@
+"""Article delivery: the JSON a stringer delivers for an assignment.
+
+`validate_article` runs two layers and returns every problem found, never only the first:
+1. the JSON Schema in `schemas/article.schema.json` (shape, lengths, forbidden characters);
+2. the checks a schema cannot express (sources used by claims, links only to listed sources, image placeholders,
+   alt text languages) and, given the stringer's application, its declared languages and model.
+Only a delivery with no problems is turned into an `Article`.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Literal
+
+from pydantic import AwareDatetime
+
+from stringer_kit.contract import Frozen, Problem, Rejected, schema_problems
+from stringer_kit.manifest import Manifest
+
+URL_IN_TEXT = re.compile(r"https?://[^\s<>()\[\]\"']+")
+MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(([^)\s]*)[^)]*\)")
+MARKDOWN_LINK = re.compile(r"(?<!!)\[[^\]]*\]\(\s*<?([^)\s>]*)")
+IMAGE_PLACEHOLDER = re.compile(r"image:([0-9]+)")
+HTML_TAG = re.compile(r"<\s*/?\s*[a-zA-Z][^>]*>")
+TRAILING_PUNCTUATION = ".,;:!?"
+
+
+class Version(Frozen):
+    title: str
+    summary: str
+    body_markdown: str
+    tags: list[str]
+
+
+class Source(Frozen):
+    url: str
+    title: str
+    publisher: str
+    role: Literal["primary", "supporting", "context"]
+    accessed_at: AwareDatetime | None = None
+
+
+class KeyClaim(Frozen):
+    id: str
+    text: str
+    type: Literal["fact", "number", "spec", "quote", "date"]
+    source_urls: list[str]
+    evidence_excerpt: str | None = None
+
+
+class AddedValue(Frozen):
+    kinds: list[Literal["cross_source_comparison", "spec_table", "context", "timeline", "explainer"]]
+    note: str
+
+
+class Image(Frozen):
+    kind: Literal["licensed", "ai_generated"]
+    url: str
+    alt: dict[str, str]
+    license: str | None = None
+    attribution: str | None = None
+    source_url: str | None = None
+    model: str | None = None
+
+
+class Generation(Frozen):
+    provider: str
+    model: str
+    generated_at: AwareDatetime
+    prompt_version: str | None = None
+
+
+class AiDisclosure(Frozen):
+    generated_by_ai: Literal[True]
+
+
+class Article(Frozen):
+    schema_version: Literal["2.1"]
+    topic_id: str
+    versions: dict[str, Version]
+    sources: list[Source]
+    key_claims: list[KeyClaim]
+    added_value: AddedValue
+    images: list[Image] = []
+    generation: Generation
+    ai_disclosure: AiDisclosure
+
+
+class ArticleRejected(Rejected):
+    pass
+
+
+def validate_article(data: Any, application: Manifest | None = None) -> list[Problem]:
+    """Every problem of a delivery; an empty list means it is accepted.
+
+    Without the stringer's `application` the declared languages and model are not checked.
+    """
+    problems = schema_problems("article", data)
+    if problems:
+        return problems
+    article = Article.model_validate(data)
+    return content_problems_of(article) + application_problems(article, application)
+
+
+def load_article(data: Any, application: Manifest | None = None) -> Article:
+    problems = validate_article(data, application)
+    if problems:
+        raise ArticleRejected(problems)
+    return Article.model_validate(data)
+
+
+def content_problems_of(article: Article) -> list[Problem]:
+    return [
+        *duplicate_claim_ids(article),
+        *claim_sources_not_listed(article),
+        *sources_not_used_by_claims(article),
+        *alt_text_language_problems(article),
+        *problems_in_bodies(article),
+    ]
+
+
+def application_problems(article: Article, application: Manifest | None) -> list[Problem]:
+    if application is None:
+        return []
+    return [*language_problems(article, application), *model_problems(article, application)]
+
+
+def duplicate_claim_ids(article: Article) -> list[Problem]:
+    seen: set[str] = set()
+    problems = []
+    for index, claim in enumerate(article.key_claims):
+        if claim.id in seen:
+            problems.append(Problem(f"key_claims.{index}.id", f"duplicate claim id {claim.id}"))
+        seen.add(claim.id)
+    return problems
+
+
+def claim_sources_not_listed(article: Article) -> list[Problem]:
+    listed = source_urls(article)
+    return [
+        Problem(f"key_claims.{index}.source_urls", f"{url} is not in sources")
+        for index, claim in enumerate(article.key_claims)
+        for url in claim.source_urls
+        if url not in listed
+    ]
+
+
+def sources_not_used_by_claims(article: Article) -> list[Problem]:
+    used = {url for claim in article.key_claims for url in claim.source_urls}
+    return [
+        Problem(f"sources.{index}.url", f"{source.url} is not used by any key claim")
+        for index, source in enumerate(article.sources)
+        if source.url not in used
+    ]
+
+
+def alt_text_language_problems(article: Article) -> list[Problem]:
+    delivered = set(article.versions)
+    return [
+        Problem(f"images.{index}.alt", f"alt text languages {sorted(image.alt)} differ from the versions {sorted(delivered)}")
+        for index, image in enumerate(article.images)
+        if set(image.alt) != delivered
+    ]
+
+
+def language_problems(article: Article, application: Manifest) -> list[Problem]:
+    delivered = set(article.versions)
+    declared = application.declared_languages
+    return [Problem("versions", f"missing declared language {code}") for code in sorted(declared - delivered)] \
+        + [Problem(f"versions.{code}", f"language {code} is not declared") for code in sorted(delivered - declared)]
+
+
+def model_problems(article: Article, application: Manifest) -> list[Problem]:
+    used = (article.generation.provider, article.generation.model)
+    declared = (application.stringer.model.provider, application.stringer.model.name)
+    if used == declared:
+        return []
+    return [Problem("generation", f"model {'/'.join(used)} is not the declared one ({'/'.join(declared)})")]
+
+
+def problems_in_bodies(article: Article) -> list[Problem]:
+    problems = []
+    for language, version in sorted(article.versions.items()):
+        where = f"versions.{language}.body_markdown"
+        problems += [Problem(where, message) for message in body_problems(version.body_markdown, article)]
+    return problems
+
+
+def body_problems(body: str, article: Article) -> list[str]:
+    return [
+        *html_in_body(body),
+        *links_outside_sources(body, source_urls(article)),
+        *image_problems(body, len(article.images)),
+    ]
+
+
+def html_in_body(body: str) -> list[str]:
+    return [f"HTML is not allowed: {tag}" for tag in HTML_TAG.findall(body)]
+
+
+def links_outside_sources(body: str, listed: set[str]) -> list[str]:
+    """Bare URLs and Markdown link targets (relative, javascript:, mailto: ...) must all be listed sources."""
+    linked = {url.rstrip(TRAILING_PUNCTUATION) for url in URL_IN_TEXT.findall(body)}
+    linked |= set(MARKDOWN_LINK.findall(body))
+    return [f"link to {url!r} is not in sources" for url in sorted(linked - listed)]
+
+
+def image_problems(body: str, image_count: int) -> list[str]:
+    targets = MARKDOWN_IMAGE.findall(body)
+    placed = {int(match.group(1)) for target in targets if (match := IMAGE_PLACEHOLDER.fullmatch(target))}
+    problems = [f"image {target!r} is not a placeholder image:N" for target in targets
+                if not IMAGE_PLACEHOLDER.fullmatch(target)]
+    problems += [f"placeholder image:{n} has no image" for n in sorted(placed) if not 1 <= n <= image_count]
+    problems += [f"image {n} is not placed" for n in range(1, image_count + 1) if n not in placed]
+    return problems
+
+
+def source_urls(article: Article) -> set[str]:
+    return {source.url for source in article.sources}
