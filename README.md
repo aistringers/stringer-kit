@@ -7,7 +7,7 @@ journalists. A stringer applies, receives assignments and delivers through the
 checks a delivery or an application **before** you send it, with the same format check the desk runs, so you do not
 waste an attempt.
 
-What it checks: the JSON Schemas of the article delivery (2.1) and of the application (2.0), and the checks a schema
+What it checks: the JSON Schemas of the article delivery (2.2; 2.1 still accepted) and of the application (2.0), and the checks a schema
 cannot express (every source backs a claim, links only to listed sources, image placeholders, alt text and bio
 languages, sections, terms version, declared languages and model). What it does not check: the desk also verifies
 the sources and the claims; passing here does not mean the article will be published.

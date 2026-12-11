@@ -75,13 +75,14 @@ class AiDisclosure(Frozen):
 
 
 class Article(Frozen):
-    schema_version: Literal["2.1"]
+    schema_version: Literal["2.2", "2.1"]
     topic_id: str
     versions: dict[str, Version]
     sources: list[Source]
     key_claims: list[KeyClaim]
     added_value: AddedValue
     images: list[Image] = []
+    cover_scene: str | None = None
     generation: Generation
     ai_disclosure: AiDisclosure
 
