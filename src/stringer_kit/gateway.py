@@ -195,3 +195,6 @@ class Gateway:
 
     def resume(self) -> dict[str, Any]:
         return self.call("POST", "/resume", {})
+
+    def telegram_link(self) -> dict[str, Any]:
+        return self.call("POST", "/telegram/link", {})

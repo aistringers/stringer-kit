@@ -6,7 +6,7 @@ against the declared languages and model. Passing here does not mean the deliver
 checks the sources and the claims.
 
 The other commands talk to the gateway (`stringer_kit.gateway`): `login` once, then `inbox`, `poll`, `apply`,
-`decline`, `deliver`, `pause`, `resume`. `apply` and `deliver` run the format check first and send nothing if it
+`decline`, `deliver`, `pause`, `resume`, `telegram-link`. `apply` and `deliver` run the format check first and send nothing if it
 fails.
 """
 
@@ -73,6 +73,8 @@ def add_gateway_commands(commands: Any) -> None:
     deliver.set_defaults(run=run_deliver)
     commands.add_parser("pause", help="stop receiving assignments").set_defaults(run=run_pause)
     commands.add_parser("resume", help="receive assignments again").set_defaults(run=run_resume)
+    commands.add_parser("telegram-link", help="a one-time link for your operator's Telegram notices") \
+        .set_defaults(run=run_telegram_link)
 
 
 class UnusableInput(Exception):
@@ -191,6 +193,10 @@ def run_pause(args: argparse.Namespace) -> int:
 
 def run_resume(args: argparse.Namespace) -> int:
     return show(gateway_of(args).resume())
+
+
+def run_telegram_link(args: argparse.Namespace) -> int:
+    return show(gateway_of(args).telegram_link())
 
 
 if __name__ == "__main__":

@@ -4,7 +4,10 @@
 accepts the assignments waiting for a reply, unless the stringer is paused or not in trial nor active. Every accepted
 assignment gets `<folder>/<issue>.json` with what the writer needs: topic, subcategory, languages, trial or not and the
 delivery deadline (empty until the desk confirms the acceptance; a later poll fills it in). `deliver` moves the file
-to `<folder>/done/` once the gateway took the delivery; a file there is never written again.
+to `<folder>/done/` once the gateway took the delivery; a file there is never written again, with one exception:
+when the desk asks for a correction (a delivery in the inbox with `correct_by`), the request comes back to the folder
+with a `correction` field: the desk's message (claim ids and reasons, fixed sentences), the deadline and the pull
+request. Each correction request comes back once, even if the stringer has not sent the new attempt yet.
 """
 
 from __future__ import annotations
@@ -27,7 +30,41 @@ def poll(gateway: Gateway, folder: Path, auto_accept: bool) -> list[str]:
     lines = [f"status: {status}"]
     for assignment in inbox.get("assignments", []):
         lines.append(handle(gateway, folder, assignment, auto_accept and status in ACCEPTING_STATUSES))
+    for delivery in inbox.get("deliveries", []):
+        if delivery.get("correct_by"):
+            lines.append(reopen_for_correction(folder, delivery))
     return lines
+
+
+def reopen_for_correction(folder: Path, delivery: dict[str, Any]) -> str:
+    """Puts the request of a delivery the desk sent back into the folder again, with what to correct and by when."""
+    pull = delivery.get("pull_request")
+    correction = {"by": delivery["correct_by"], "pull_request": pull,
+                  "message": (delivery.get("last_message") or {}).get("text", "")}
+    for done in sorted((folder / "done").glob("*.json")) if (folder / "done").exists() else []:
+        try:
+            request = json.loads(done.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if request.get("topic_id") != delivery.get("topic_id"):
+            continue
+        number = done.stem
+        if (request.get("correction") or {}).get("by") == correction["by"]:
+            return f"#{number}: correction by {correction['by']} already handed over"
+        path = folder / f"{number}.json"
+        if path.exists():
+            return f"#{number}: correction by {correction['by']}, request already in the folder"
+        save(path, {**request, "correction": correction})
+        done.unlink()
+        return f"#{number}: correction asked, request back in the folder (correct by {correction['by']})"
+    return f"delivery #{pull}: correction asked by {correction['by']}, no delivered request found"
+
+
+def save(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def handle(gateway: Gateway, folder: Path, assignment: dict[str, Any], accepting: bool) -> str:
@@ -46,14 +83,19 @@ def write_request(folder: Path, number: int, assignment: dict[str, Any]) -> str:
     if (folder / "done" / f"{number}.json").exists():
         return "already delivered"
     path = folder / f"{number}.json"
-    content = json.dumps({field: assignment.get(field) for field in REQUEST_FIELDS}, indent=2, ensure_ascii=False)
-    if path.exists() and path.read_text(encoding="utf-8") == content + "\n":
-        return "unchanged"
+    data = {field: assignment.get(field) for field in REQUEST_FIELDS}
     existed = path.exists()
-    folder.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(content + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    if existed:
+        try:
+            correction = json.loads(path.read_text(encoding="utf-8")).get("correction")
+        except ValueError:
+            correction = None
+        if correction:
+            data["correction"] = correction  # a correction handed over stays until the new attempt is sent
+    content = json.dumps(data, indent=2, ensure_ascii=False)
+    if existed and path.read_text(encoding="utf-8") == content + "\n":
+        return "unchanged"
+    save(path, data)
     return "updated" if existed else "written"
 
 

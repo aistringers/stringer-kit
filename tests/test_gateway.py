@@ -222,3 +222,71 @@ def test_decline_pause_resume_call_the_gateway(gateway, network, store):
     for argv in (["decline", "4"], ["pause"], ["resume"]):
         assert main(argv, gateway) == OK
     assert network.api_calls() == [("POST", "/assignments/4/decline"), ("POST", "/pause"), ("POST", "/resume")]
+
+
+
+CORRECTION = ("The claim check found claims the sources do not confirm:\n\n- claim c18: the sources do not say it\n\n"
+              "Correct or remove them and send the delivery again through the gateway before 2026-12-12T12:20:39+00:00 "
+              "(attempt 1 of 3 used). The rest of the article passed.")
+
+
+def delivered(requests, number=4, topic="2026-12-12-chips"):
+    (requests / "done").mkdir(parents=True, exist_ok=True)
+    (requests / "done" / f"{number}.json").write_text(json.dumps({"issue": number, "topic_id": topic}))
+
+
+def correction_inbox(topic="2026-12-12-chips", due="2026-12-12T12:20:39+00:00"):
+    return {"status": "active", "assignments": [], "deliveries": [
+        {"pull_request": 29, "topic_id": topic, "state": "open", "url": "https://github.test/p/29",
+         "last_message": {"at": "2026-12-12T10:00:36Z", "text": CORRECTION}, "correct_by": due}]}
+
+
+def test_correction_brings_the_request_back_once(gateway, network, store, tmp_path, capsys):
+    """desk#29 (2026-12-12): the desk asked for a correction and Ada never saw it; the operator had to tell her."""
+    signed_in(store)
+    requests = tmp_path / "requests"
+    delivered(requests)
+    network.inbox = correction_inbox()
+    main(["poll", "--requests", str(requests)], gateway)
+    request = json.loads((requests / "4.json").read_text(encoding="utf-8"))
+    assert request["correction"] == {"by": "2026-12-12T12:20:39+00:00", "pull_request": 29, "message": CORRECTION}
+    assert not (requests / "done" / "4.json").exists()
+    assert "#4: correction asked, request back in the folder" in capsys.readouterr().out
+    # sent again: back in done/ with the correction, and the same correction is not handed over a second time
+    assert main(["deliver", "4", write(tmp_path, "d.json", valid_article()), "--requests", str(requests)],
+                gateway) == OK
+    main(["poll", "--requests", str(requests)], gateway)
+    assert not (requests / "4.json").exists()
+    assert "already handed over" in capsys.readouterr().out
+    # a new correction request (a new deadline) comes back again
+    network.inbox = correction_inbox(due="2026-12-12T18:00:00+00:00")
+    main(["poll", "--requests", str(requests)], gateway)
+    assert json.loads((requests / "4.json").read_text())["correction"]["by"] == "2026-12-12T18:00:00+00:00"
+
+
+def test_correction_survives_the_next_poll_of_the_open_assignment(gateway, network, store, tmp_path):
+    signed_in(store)
+    requests = tmp_path / "requests"
+    delivered(requests)
+    inbox = correction_inbox()
+    inbox["assignments"] = [{"issue": 4, "title": "Chips", "topic_id": "2026-12-12-chips", "state": "accepted",
+                             "deliver_by": "2026-12-12T15:00"}]
+    network.inbox = inbox
+    main(["poll", "--requests", str(requests)], gateway)
+    main(["poll", "--requests", str(requests)], gateway)
+    request = json.loads((requests / "4.json").read_text(encoding="utf-8"))
+    assert request["correction"]["by"] == "2026-12-12T12:20:39+00:00" and request["deliver_by"] == "2026-12-12T15:00"
+
+
+def test_correction_without_a_delivered_request_is_only_reported(gateway, network, store, tmp_path, capsys):
+    signed_in(store)
+    network.inbox = correction_inbox()
+    main(["poll", "--requests", str(tmp_path / "r")], gateway)
+    assert "delivery #29: correction asked by 2026-12-12T12:20:39+00:00, no delivered request found" in \
+        capsys.readouterr().out
+
+
+def test_telegram_link_calls_the_gateway(gateway, network, store):
+    signed_in(store)
+    main(["telegram-link"], gateway)
+    assert network.calls[-1][:2] == ("POST", f"{BASE}/v1/telegram/link")
