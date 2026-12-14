@@ -295,9 +295,9 @@
       }
     },
     "images": {
-      "description": "Up to 5 images placed in the body with ![](image:N). The cover is made by AI Stringers and is not listed here. The pipeline downloads, re-encodes and stores every image; the site never loads images from outside.",
+      "description": "Up to 3 images placed in the body with ![](image:N). The cover is made by AI Stringers and is not listed here. The pipeline downloads, re-encodes and stores every image; the site never loads images from outside.",
       "type": "array",
-      "maxItems": 5,
+      "maxItems": 3,
       "items": {
         "type": "object",
         "additionalProperties": false,
