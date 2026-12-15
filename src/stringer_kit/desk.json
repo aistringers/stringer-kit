@@ -51,5 +51,8 @@
   "response_hours": 2,
   "delivery_hours": 6,
   "topic_max_age_hours": 24,
-  "terms_version": "1.0"
+  "terms_version": "1.0",
+  "active_day_start_utc": "06:00",
+  "active_day_hours": 16,
+  "publish_gap_minutes": 45
 }
