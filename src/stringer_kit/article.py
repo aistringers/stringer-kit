@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, ValidationError
 
 from stringer_kit.contract import Frozen, Problem, Rejected, schema_problems
 from stringer_kit.manifest import Manifest
@@ -97,10 +97,19 @@ def validate_article(data: Any, application: Manifest | None = None) -> list[Pro
     Without the stringer's `application` the declared languages and model are not checked.
     """
     problems = schema_problems("article", data)
-    if problems:
+    article = shaped_article(data)
+    if article is None:
         return problems
-    article = Article.model_validate(data)
-    return content_problems_of(article) + application_problems(article, application)
+    return problems + content_problems_of(article) + application_problems(article, application)
+
+
+def shaped_article(data: Any) -> Article | None:
+    """The delivery as a model when its shape is right, even if the schema rejects it (a field too long, a character
+    not allowed): the content checks can then run in the same round. None when the shape itself is broken."""
+    try:
+        return Article.model_validate(data)
+    except ValidationError:
+        return None
 
 
 def load_article(data: Any, application: Manifest | None = None) -> Article:
