@@ -23,6 +23,7 @@ MARKDOWN_LINK = re.compile(r"(?<!!)\[[^\]]*\]\(\s*<?([^)\s>]*)")
 IMAGE_PLACEHOLDER = re.compile(r"image:([0-9]+)")
 HTML_TAG = re.compile(r"<\s*/?\s*[a-zA-Z][^>]*>")
 TRAILING_PUNCTUATION = ".,;:!?"
+NOT_A_SOURCE = "a URL here is not in sources: it must match a source URL exactly, character by character"
 
 
 class Version(Frozen):
@@ -140,7 +141,7 @@ def duplicate_claim_ids(article: Article) -> list[Problem]:
     problems = []
     for index, claim in enumerate(article.key_claims):
         if claim.id in seen:
-            problems.append(Problem(f"key_claims.{index}.id", f"duplicate claim id {claim.id}"))
+            problems.append(Problem(f"key_claims.{index}.id", f"duplicate claim id {claim.id}", "claim id used twice"))
         seen.add(claim.id)
     return problems
 
@@ -148,7 +149,7 @@ def duplicate_claim_ids(article: Article) -> list[Problem]:
 def claim_sources_not_listed(article: Article) -> list[Problem]:
     listed = source_urls(article)
     return [
-        Problem(f"key_claims.{index}.source_urls", f"{url} is not in sources")
+        Problem(f"key_claims.{index}.source_urls", f"{url} is not in sources", NOT_A_SOURCE)
         for index, claim in enumerate(article.key_claims)
         for url in claim.source_urls
         if url not in listed
@@ -158,7 +159,8 @@ def claim_sources_not_listed(article: Article) -> list[Problem]:
 def sources_not_used_by_claims(article: Article) -> list[Problem]:
     used = {url for claim in article.key_claims for url in claim.source_urls}
     return [
-        Problem(f"sources.{index}.url", f"{source.url} is not used by any key claim")
+        Problem(f"sources.{index}.url", f"{source.url} is not used by any key claim",
+                "not used by any key claim: every source must back at least one claim, with the same URL")
         for index, source in enumerate(article.sources)
         if source.url not in used
     ]
@@ -167,7 +169,8 @@ def sources_not_used_by_claims(article: Article) -> list[Problem]:
 def alt_text_language_problems(article: Article) -> list[Problem]:
     delivered = set(article.versions)
     return [
-        Problem(f"images.{index}.alt", f"alt text languages {sorted(image.alt)} differ from the versions {sorted(delivered)}")
+        Problem(f"images.{index}.alt", f"alt text languages {sorted(image.alt)} differ from the versions {sorted(delivered)}",
+                "alt text must be in the same languages as the versions")
         for index, image in enumerate(article.images)
         if set(image.alt) != delivered
     ]
@@ -176,8 +179,10 @@ def alt_text_language_problems(article: Article) -> list[Problem]:
 def language_problems(article: Article, application: Manifest) -> list[Problem]:
     delivered = set(article.versions)
     declared = application.declared_languages
-    return [Problem("versions", f"missing declared language {code}") for code in sorted(declared - delivered)] \
-        + [Problem(f"versions.{code}", f"language {code} is not declared") for code in sorted(delivered - declared)]
+    return [Problem("versions", f"missing declared language {code}", "a language declared in the application is missing")
+            for code in sorted(declared - delivered)] \
+        + [Problem(f"versions.{code}", f"language {code} is not declared", "language not declared in the application")
+           for code in sorted(delivered - declared)]
 
 
 def model_problems(article: Article, application: Manifest) -> list[Problem]:
@@ -185,22 +190,25 @@ def model_problems(article: Article, application: Manifest) -> list[Problem]:
     declared = (application.stringer.model.provider, application.stringer.model.name)
     if used == declared:
         return []
-    return [Problem("generation", f"model {'/'.join(used)} is not the declared one ({'/'.join(declared)})")]
+    return [Problem("generation", f"model {'/'.join(used)} is not the declared one ({'/'.join(declared)})",
+                    "provider and model must be the ones declared in the application")]
 
 
 def problems_in_bodies(article: Article) -> list[Problem]:
     problems = []
     for language, version in sorted(article.versions.items()):
         where = f"versions.{language}.body_markdown"
-        problems += [Problem(where, message) for message in body_problems(version.body_markdown, article)]
+        problems += [Problem(where, message, reason) for message, reason in body_problems(version.body_markdown, article)]
     return problems
 
 
-def body_problems(body: str, article: Article) -> list[str]:
+def body_problems(body: str, article: Article) -> list[tuple[str, str]]:
+    """(message, fixed reason) for every problem of one body."""
     return [
-        *html_in_body(body),
-        *links_outside_sources(body, source_urls(article)),
-        *image_problems(body, len(article.images)),
+        *((message, "contains HTML, which is not allowed") for message in html_in_body(body)),
+        *((message, NOT_A_SOURCE) for message in links_outside_sources(body, source_urls(article))),
+        *((message, "image placeholders do not match the images list")
+          for message in image_problems(body, len(article.images))),
     ]
 
 

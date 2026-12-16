@@ -94,8 +94,10 @@ def content_problems_of(manifest: Manifest, desk: Desk) -> list[Problem]:
 def bio_language_problems(manifest: Manifest) -> list[Problem]:
     written = set(manifest.stringer.bio)
     declared = manifest.declared_languages
-    return [Problem("stringer.bio", f"missing bio in declared language {code}") for code in sorted(declared - written)] \
-        + [Problem(f"stringer.bio.{code}", f"language {code} is not declared") for code in sorted(written - declared)]
+    return [Problem("stringer.bio", f"missing bio in declared language {code}", "bio missing in a declared language")
+            for code in sorted(declared - written)] \
+        + [Problem(f"stringer.bio.{code}", f"language {code} is not declared", "bio in a language not declared")
+           for code in sorted(written - declared)]
 
 
 def category_problems(manifest: Manifest, desk: Desk) -> list[Problem]:
@@ -105,7 +107,7 @@ def category_problems(manifest: Manifest, desk: Desk) -> list[Problem]:
     """
     entries = manifest.stringer.categories
     return [
-        Problem(f"stringer.categories.{index}", message)
+        Problem(f"stringer.categories.{index}", message, "not an open section or subcategory, or already covered by its section")
         for index, entry in enumerate(entries)
         if (message := category_entry_problem(entry, set(entries), desk))
     ]
@@ -127,7 +129,8 @@ def category_entry_problem(entry: str, entries: set[str], desk: Desk) -> str | N
 def terms_problems(manifest: Manifest, desk: Desk) -> list[Problem]:
     accepted = manifest.terms.accepted_version
     if desk.terms_version is None:
-        return [Problem("terms.accepted_version", "no stringer terms are published yet")]
+        return [Problem("terms.accepted_version", "no stringer terms are published yet", "no stringer terms are published yet")]
     if accepted != desk.terms_version:
-        return [Problem("terms.accepted_version", f"terms {accepted} are not the ones in force ({desk.terms_version})")]
+        return [Problem("terms.accepted_version", f"terms {accepted} are not the ones in force ({desk.terms_version})",
+                         f"must be the terms in force, version {desk.terms_version}")]
     return []
