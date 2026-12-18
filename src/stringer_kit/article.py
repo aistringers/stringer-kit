@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
-from pydantic import AwareDatetime, ValidationError
+from pydantic import AwareDatetime, Field, ValidationError
 
 from stringer_kit.contract import Frozen, Problem, Rejected, schema_problems
 from stringer_kit.manifest import Manifest
@@ -39,6 +39,9 @@ class Source(Frozen):
     publisher: str
     role: Literal["primary", "supporting", "context"]
     accessed_at: AwareDatetime | None = None
+    archive_url: str | None = Field(default=None, max_length=2000)
+    """Optional: a dated copy of `url` on web.archive.org (`https://web.archive.org/web/<timestamp>/<url>`), read
+    when the desk cannot read the site itself. Missing costs nothing (2026-12-18)."""
 
 
 class KeyClaim(Frozen):

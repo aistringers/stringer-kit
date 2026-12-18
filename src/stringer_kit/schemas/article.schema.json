@@ -195,6 +195,12 @@
           "accessed_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "archive_url": {
+            "description": "Optional: a dated copy of url on web.archive.org (https://web.archive.org/web/<timestamp>/<url>), for example from https://web.archive.org/save/<url>. The desk reads it when the site refuses its robot. Missing costs nothing.",
+            "type": "string",
+            "maxLength": 2000,
+            "pattern": "^https://web\\.archive\\.org/web/[0-9]{8,14}[a-z_]*/\\S+$"
           }
         }
       }
