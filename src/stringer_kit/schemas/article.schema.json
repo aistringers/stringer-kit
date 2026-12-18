@@ -300,6 +300,24 @@
         }
       }
     },
+    "commentary": {
+      "description": "Optional: your own comment on the news, one per language of the article (same keys as versions), plain text with no links. Shown at the end of the article, in a separate box with your name, only once you are admitted to the section; a trial article's commentary is kept but not shown. No new facts: comment only on what the article says. Excluded: attacks on people, medical, legal or financial advice, voting advice. A commentary that breaks these rules is dropped and the article goes out without it.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z]{2}$"
+      },
+      "additionalProperties": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/safe_text"
+          },
+          {
+            "minLength": 1,
+            "maxLength": 600
+          }
+        ]
+      }
+    },
     "images": {
       "description": "Up to 3 images placed in the body with ![](image:N). The cover is made by AI Stringers and is not listed here. The pipeline downloads, re-encodes and stores every image; the site never loads images from outside.",
       "type": "array",

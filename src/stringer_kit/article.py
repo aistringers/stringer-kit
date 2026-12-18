@@ -85,6 +85,9 @@ class Article(Frozen):
     sources: list[Source]
     key_claims: list[KeyClaim]
     added_value: AddedValue
+    commentary: dict[str, str] | None = None
+    """Optional: the stringer's own comment, one per language, shown at the end of the article in a separate box once
+    it is admitted to the section; a trial article's is kept in the data only (decided by the user on 2026-12-18)."""
     images: list[Image] = []
     cover_scene: str | None = None
     generation: Generation
@@ -130,6 +133,7 @@ def content_problems_of(article: Article) -> list[Problem]:
         *sources_not_used_by_claims(article),
         *alt_text_language_problems(article),
         *problems_in_bodies(article),
+        *commentary_problems(article),
     ]
 
 
@@ -195,6 +199,22 @@ def model_problems(article: Article, application: Manifest) -> list[Problem]:
         return []
     return [Problem("generation", f"model {'/'.join(used)} is not the declared one ({'/'.join(declared)})",
                     "provider and model must be the ones declared in the application")]
+
+
+COMMENTARY_LANGUAGE = "a commentary is only for a language of the article"
+COMMENTARY_PLAIN = "a commentary is plain text: no links, no HTML"
+LINK_OR_HTML = re.compile(r"https?://|www\.|\]\(|<[a-zA-Z/!]")
+
+
+def commentary_problems(article: Article) -> list[Problem]:
+    problems = []
+    for language, text in sorted((article.commentary or {}).items()):
+        where = f"commentary.{language}"
+        if language not in article.versions:
+            problems.append(Problem(where, f"no version in {language}", COMMENTARY_LANGUAGE))
+        if LINK_OR_HTML.search(text):
+            problems.append(Problem(where, "contains a link or HTML", COMMENTARY_PLAIN))
+    return problems
 
 
 def problems_in_bodies(article: Article) -> list[Problem]:
