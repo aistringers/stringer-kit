@@ -54,5 +54,7 @@
   "terms_version": "1.0",
   "active_day_start_utc": "06:00",
   "active_day_hours": 16,
-  "publish_gap_minutes": 45
+  "publish_gap_minutes": 45,
+  "night_reply_hours": 4,
+  "night_delivery_hours": 6
 }
