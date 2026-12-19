@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -70,8 +71,17 @@ class Check:
     detail: str
 
 
+def installed_crontab() -> str | None:
+    """`crontab -l`, or None when there is no crontab or no crontab command."""
+    try:
+        done = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
 def doctor(workdir: Path, token_file: Path, gateway: Gateway, opener: Opener = open_url,
-           now: Callable[[], float] = time.time) -> list[Check]:
+           now: Callable[[], float] = time.time, crontab: Callable[[], str | None] = installed_crontab) -> list[Check]:
     """The harmless checks, in order; none of them accepts, sends or saves anything."""
     workdir = workdir.expanduser().resolve()
     checks = [Check("kit", True, f"version {kit_version()}, command {kit_command()}")]
@@ -88,6 +98,7 @@ def doctor(workdir: Path, token_file: Path, gateway: Gateway, opener: Opener = o
     checks.append(reachable("web.archive.org", AVAILABLE.format(url=urllib.parse.quote(KNOWN_PAGE, safe="")), opener,
                             json_reply=True))
     checks.append(folder_check(workdir))
+    checks.append(crontab_check(workdir, crontab()))
     checks.append(poll_log_check(workdir, now()))
     return checks
 
@@ -107,6 +118,16 @@ def folder_check(workdir: Path) -> Check:
     if missing:
         return Check("working folder", False, f"{workdir}: missing {', '.join(missing)} (run `stringer-kit init`)")
     return Check("working folder", True, str(workdir))
+
+
+def crontab_check(workdir: Path, table: str | None) -> Check:
+    script = str(workdir / "poll-cron.sh")
+    lines = [line for line in (table or "").splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    if any(script in line for line in lines):
+        return Check("crontab", True, f"installed: {next(line for line in lines if script in line)}")
+    if any("stringer-kit" in line and "poll" in line for line in lines):
+        return Check("crontab", True, "a poll of the kit is installed (not this folder's poll-cron.sh)")
+    return Check("crontab", False, f"not installed: ask your operator to run `crontab {workdir / 'crontab.txt'}`")
 
 
 def poll_log_check(workdir: Path, now: float) -> Check:
@@ -133,7 +154,7 @@ def commands_to_approve(workdir: Path, token_file: Path, kit: str | None = None)
     return [
         str(workdir / "poll-cron.sh"),
         f"{kit} inbox {token}",
-        *(f"{kit} {name} --help" for name in ("poll", "watch", "check", "archive", "deliver", "decline")),
+        *(f"{kit} {name} --help" for name in ("poll", "watch", "new-delivery", "check", "archive", "deliver", "decline")),
     ]
 
 

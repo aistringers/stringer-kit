@@ -14,22 +14,27 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
+from stringer_kit.deadlines import night_deadline
+from stringer_kit.desk import Desk, load_desk
 from stringer_kit.gateway import Gateway
 
 ACCEPTING_STATUSES = {"trial", "active"}
 REQUEST_FIELDS = ("issue", "title", "topic_id", "subcategory", "languages", "trial", "reply_by", "deliver_by")
 
 
-def poll(gateway: Gateway, folder: Path, auto_accept: bool) -> list[str]:
+def poll(gateway: Gateway, folder: Path, auto_accept: bool, desk: Desk | None = None,
+         now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> list[str]:
     """One round; returns what it did, one line each (no text written by others but the desk's topic title)."""
+    estimate = delivery_estimate(desk or load_desk(), now())
     inbox = gateway.inbox()
     status = inbox.get("status")
     lines = [f"status: {status}"]
     for assignment in inbox.get("assignments", []):
-        lines.append(handle(gateway, folder, assignment, auto_accept and status in ACCEPTING_STATUSES))
+        lines.append(handle(gateway, folder, assignment, auto_accept and status in ACCEPTING_STATUSES, estimate))
     for delivery in inbox.get("deliveries", []):
         if delivery.get("correct_by"):
             lines.append(reopen_for_correction(folder, delivery))
@@ -67,7 +72,13 @@ def save(path: Path, data: dict[str, Any]) -> None:
     os.replace(temporary, path)
 
 
-def handle(gateway: Gateway, folder: Path, assignment: dict[str, Any], accepting: bool) -> str:
+def delivery_estimate(desk: Desk, now: datetime) -> str:
+    deadline = night_deadline(now, timedelta(hours=desk.delivery_hours), desk.night_delivery_hours, desk)
+    return deadline.astimezone(UTC).isoformat(timespec="seconds")
+
+
+def handle(gateway: Gateway, folder: Path, assignment: dict[str, Any], accepting: bool,
+           estimate: str | None = None) -> str:
     number = int(assignment["issue"])
     if assignment.get("state") == "awaiting_reply":
         if not accepting:
@@ -76,22 +87,26 @@ def handle(gateway: Gateway, folder: Path, assignment: dict[str, Any], accepting
         assignment = {**assignment, "state": "accepted"}
     if assignment.get("state") != "accepted":
         return f"#{number}: {assignment.get('state')}"
-    return f"#{number}: accepted, request {write_request(folder, number, assignment)}"
+    return f"#{number}: accepted, request {write_request(folder, number, assignment, estimate)}"
 
 
-def write_request(folder: Path, number: int, assignment: dict[str, Any]) -> str:
+def write_request(folder: Path, number: int, assignment: dict[str, Any], estimate: str | None = None) -> str:
     if (folder / "done" / f"{number}.json").exists():
         return "already delivered"
     path = folder / f"{number}.json"
     data = {field: assignment.get(field) for field in REQUEST_FIELDS}
     existed = path.exists()
+    before: dict[str, Any] = {}
     if existed:
         try:
-            correction = json.loads(path.read_text(encoding="utf-8")).get("correction")
+            before = json.loads(path.read_text(encoding="utf-8"))
         except ValueError:
-            correction = None
-        if correction:
-            data["correction"] = correction  # a correction handed over stays until the new attempt is sent
+            before = {}
+        if before.get("correction"):
+            data["correction"] = before["correction"]  # a correction handed over stays until the new attempt is sent
+    if not data.get("deliver_by"):
+        # The first estimate stays: a later poll would count from a later time.
+        data["deliver_by_estimate"] = before.get("deliver_by_estimate") or estimate
     content = json.dumps(data, indent=2, ensure_ascii=False)
     if existed and path.read_text(encoding="utf-8") == content + "\n":
         return "unchanged"

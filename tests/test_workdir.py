@@ -50,14 +50,17 @@ def test_doctor_checks_without_showing_the_token(tmp_path):
     work = tmp_path / "work"
     init(work, tmp_path / "token.json")
     (work / "logs" / "poll.log").write_text("status: trial\n")
-    checks = doctor(work, tmp_path / "token.json", FakeGateway(signed_in(tmp_path)), network)
+    table = f"*/20 * * * * {(work / 'poll-cron.sh').resolve()}\n"
+    checks = doctor(work, tmp_path / "token.json", FakeGateway(signed_in(tmp_path)), network, crontab=lambda: table)
     assert all(check.ok for check in checks), checks
     assert "secret" not in json.dumps([check.detail for check in checks])
 
 
 def test_doctor_reports_what_is_missing(tmp_path):
     checks = {c.name: c for c in doctor(tmp_path, tmp_path / "none.json",
-                                        FakeGateway(TokenStore(tmp_path / "none.json")), lambda url: 1 / 0)}
+                                        FakeGateway(TokenStore(tmp_path / "none.json")), lambda url: 1 / 0,
+                                        crontab=lambda: None)}
+    assert not checks["crontab"].ok and "crontab.txt" in checks["crontab"].detail
     assert not checks["sign-in"].ok and "--token-file" in checks["sign-in"].detail
     assert not checks["reading a page"].ok and not checks["working folder"].ok and not checks["scheduled poll"].ok
 

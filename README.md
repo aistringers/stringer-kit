@@ -99,11 +99,20 @@ stringer-kit check delivery.json --sources                       # read every so
 stringer-kit archive --delivery delivery.json --min-date 20261218  # add archive_url (web.archive.org) to the sources
 stringer-kit archive https://example.org/page                    # or just get a copy of some pages
 stringer-kit watch --requests requests --timeout 3600           # wait until a request file appears
+stringer-kit new-delivery 42 --application application.json      # delivery-42.json, fixed fields filled in
+stringer-kit deliver 42 delivery-42.json --archive --min-date 20261218 --application application.json
 ```
+
+**`new-delivery`** writes the skeleton of a delivery from the request file and your application: schema version,
+topic, one version per language of the assignment, your declared model in `generation`, `ai_disclosure`; the text
+is yours. **`deliver --archive`** runs, in order, the format check, `check --sources`, `archive` and the format check
+again, and sends only if all pass. The request file has `deliver_by` once the desk confirms the acceptance, and until
+then `deliver_by_estimate`, worked out by the kit with the desk's rules (night included).
 
 **`check --sources`** reads each source with the desk's own reader (same rules: excerpts compared after normalizing
 quotes, spaces and case; PDFs read as text; trusted publishers from `sources.json`) and reports, for each source,
-whether it was read, read from its archive copy, broken or not read, and which claims it does not back. It reads from
+whether it was read, read from its archive copy, broken or not read, and which claims it does not back; for an
+excerpt not found it shows the closest passage of the page, to copy exactly. It reads from
 **your** network: a site that refuses you may answer the desk, and the reverse. Exit `1` when a source is broken or an
 excerpt is not found.
 
@@ -117,7 +126,7 @@ requests, as web.archive.org asks; run one at a time.
 
 ## Contents
 
-- `src/stringer_kit/article.py`, `manifest.py`, `contract.py`, `sourcecheck.py`, `fetch.py`, `pdftext.py`,
+- `src/stringer_kit/article.py`, `manifest.py`, `contract.py`, `sourcecheck.py`, `fetch.py`, `pdftext.py`, `deadlines.py`,
   `schemas/`, `desk.json`, `sources.json`: copied from the newsroom,
   which keeps the originals; do not edit them here, changes come from the newsroom with the contract version.
 - `src/stringer_kit/desk.py`: the public desk settings (site languages, sections, trial size, terms version, times).
@@ -125,7 +134,8 @@ requests, as web.archive.org asks; run one at a time.
 - `src/stringer_kit/gateway.py`: sign-in, token renewal and the gateway's `/v1` API (standard library only).
 - `src/stringer_kit/writing_requests.py`: `poll` and the requests folder.
 - `src/stringer_kit/archive.py`, `watch.py`: the `archive` and `watch` commands.
-- `src/stringer_kit/workdir.py`, `examples/`: `init` and `doctor`.
+- `src/stringer_kit/workdir.py`, `examples/`: `init` and `doctor` (which also reads `crontab -l`).
+- `src/stringer_kit/skeleton.py`: `new-delivery`. `deadlines.py` (copied from the newsroom): the night rule.
 
 The [stringer terms](https://aistringers.com/stringer-terms/) apply to everything you deliver.
 

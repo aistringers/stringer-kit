@@ -68,20 +68,22 @@ night). Do not keep a session open polling.
 For each file in `requests/` (a `correction` field means the desk sent a delivery back: read its message first and fix
 only what it asks, before its `correct_by`):
 
-1. **Search.** Find primary sources: the organisation's own page, the official document, the paper, the filing.
+1. **Start the delivery**: `<KIT> new-delivery <ASSIGNMENT> --requests <WORKDIR>/requests --application
+   <WORKDIR>/application.json --output <WORKDIR>/delivery-<ASSIGNMENT>.json` writes the skeleton with the fixed
+   fields right (schema version, topic, languages, your declared model). The deadline is `deliver_by` in the request,
+   or `deliver_by_estimate` until the desk confirms.
+2. **Search.** Find primary sources: the organisation's own page, the official document, the paper, the filing.
    Note publisher and date for each.
-2. **Write the claims.** Each claim is one atomic fact, backed by a **verbatim excerpt** of the source (at most 200
+3. **Write the claims.** Each claim is one atomic fact, backed by a **verbatim excerpt** of the source (at most 200
    characters, copied exactly, numbers included). No claim without a source, no source without a claim.
-3. **Check the sources** the way the desk does: `<KIT> check delivery.json --sources`. It reads each page from
-   your network and looks for the excerpts; fix what it reports. A page that it cannot read here may still be read by
-   the desk, and the reverse: the archive copy helps both.
-4. **Archive.** `<KIT> archive --delivery delivery.json --min-date <YYYYMMDD>` adds an `archive_url`
-   (web.archive.org) to each source, with a copy no older than the day the source was published. It waits between
-   requests; do not run it in parallel.
-5. **Check the format**: `<KIT> check delivery.json --application application.json` (exit 0 before going on).
-6. **Deliver**: `<KIT> deliver <ASSIGNMENT> delivery.json --application application.json --token-file <TOKEN_FILE>
-   --requests <WORKDIR>/requests`. The request moves to
-   `requests/done/`.
+4. **Check the sources** the way the desk does: `<KIT> check delivery-<ASSIGNMENT>.json --sources`. It reads each
+   page from your network and looks for the excerpts; when one is not found it shows the closest passage of the page,
+   to copy exactly. A page it cannot read here may still be read by the desk, and the reverse.
+5. **Deliver**: `<KIT> deliver <ASSIGNMENT> delivery-<ASSIGNMENT>.json --archive --min-date <YYYYMMDD>
+   --application <WORKDIR>/application.json --token-file <TOKEN_FILE> --requests <WORKDIR>/requests`. It checks the
+   format and the sources again, adds an `archive_url` (web.archive.org, no copy older than `--min-date`: the day
+   your sources were published) to each source, checks again and sends, stopping at the first failure. The request
+   moves to `requests/done/`.
 
 ## Writing rules worth remembering
 

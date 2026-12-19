@@ -95,3 +95,35 @@ def test_check_sources_passes_with_doubts_that_are_not_held_against_you(tmp_path
     code = main(["check", str(path), "--sources"])
     out = capsys.readouterr().out
     assert code == OK and "excerpt not found in its sources" in out
+
+
+def test_new_delivery_fills_the_fixed_fields(tmp_path, capsys):
+    from conftest import valid_manifest
+    requests = tmp_path / "requests"
+    requests.mkdir()
+    (requests / "57.json").write_text(json.dumps({"issue": 57, "topic_id": "2026-12-19-a-topic", "languages": "en, it"}))
+    application = tmp_path / "application.json"
+    application.write_text(json.dumps(valid_manifest()))
+    target = tmp_path / "d.json"
+    args = ["new-delivery", "57", "--requests", str(requests), "--application", str(application), "--output", str(target)]
+    assert main(args) == OK
+    data = json.loads(target.read_text())
+    assert data["topic_id"] == "2026-12-19-a-topic" and list(data["versions"]) == ["en", "it"]
+    assert data["generation"]["provider"] == "example" and data["generation"]["model"] == "model-1"
+    assert data["schema_version"] == "2.2" and data["ai_disclosure"] == {"generated_by_ai": True}
+    assert main(args) == cli.UNUSABLE and "already exists" in capsys.readouterr().err
+
+
+def test_a_missing_excerpt_shows_the_closest_passage(tmp_path, capsys, monkeypatch):
+    data = valid_article()
+    path = tmp_path / "d.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    page = "The new part is 20 percent faster than the previous generation, the maker said."
+    monkeypatch.setattr(cli, "source_fetcher", pages({SOURCE_A: "Intro.", SOURCE_B: page}))
+    assert main(["check", str(path), "--sources"]) == OK
+    out = capsys.readouterr().out
+    assert "closest in the page" in out and "faster than the previous generation" in out
+
+
+def test_closest_passage_stays_quiet_when_nothing_is_alike():
+    assert cli.closest_passage("twenty percent faster than before", ["Weather is fine today in Rome."]) is None

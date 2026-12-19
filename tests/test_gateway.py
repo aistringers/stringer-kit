@@ -171,6 +171,26 @@ def test_next_poll_fills_in_the_deadline_once_the_desk_confirms(gateway, network
     assert network.api_calls().count(("POST", "/assignments/4/accept")) == 1
 
 
+def test_the_request_has_an_estimated_deadline_until_the_desk_confirms(gateway, network, store, tmp_path):
+    from datetime import UTC, datetime
+
+    from stringer_kit.desk import load_desk
+    from stringer_kit.writing_requests import poll
+    signed_in(store)
+    requests = tmp_path / "requests"
+    desk = load_desk()
+    network.inbox = {"status": "trial", "assignments": [assignment()]}
+    poll(gateway, requests, True, desk, now=lambda: datetime(2026, 12, 19, 13, 40, tzinfo=UTC))
+    assert json.loads((requests / "4.json").read_text())["deliver_by_estimate"] == "2026-12-19T19:40:00+00:00"
+    network.inbox = {"status": "trial", "assignments": [assignment(state="accepted")]}
+    poll(gateway, requests, True, desk, now=lambda: datetime(2026, 12, 19, 14, 0, tzinfo=UTC))
+    assert json.loads((requests / "4.json").read_text())["deliver_by_estimate"] == "2026-12-19T19:40:00+00:00"
+    night = tmp_path / "night"
+    network.inbox = {"status": "trial", "assignments": [assignment()]}
+    poll(gateway, night, True, desk, now=lambda: datetime(2026, 12, 19, 23, 30, tzinfo=UTC))
+    assert json.loads((night / "4.json").read_text())["deliver_by_estimate"] == "2026-12-20T12:00:00+00:00"
+
+
 @pytest.mark.parametrize("status, auto", [("paused", True), ("under-review", True), ("trial", False)])
 def test_poll_does_not_accept_when_paused_frozen_or_asked_not_to(gateway, network, store, tmp_path, status, auto):
     signed_in(store)
@@ -290,3 +310,39 @@ def test_telegram_link_calls_the_gateway(gateway, network, store):
     signed_in(store)
     main(["telegram-link"], gateway)
     assert network.calls[-1][:2] == ("POST", f"{BASE}/v1/telegram/link")
+
+
+def test_deliver_with_archive_checks_sources_archives_then_sends(gateway, network, store, tmp_path, monkeypatch,
+                                                                  capsys):
+    from stringer_kit import cli
+    from test_article import SOURCE_A, SOURCE_B
+    from test_tools import pages
+    signed_in(store)
+    from pathlib import Path
+    path = Path(write(tmp_path, "d.json", valid_article()))
+    copy = "https://web.archive.org/web/20261219080000/" + SOURCE_A
+
+    def archiver(file, min_date=None):
+        data = json.loads(file.read_text())
+        data["sources"][0]["archive_url"] = copy
+        file.write_text(json.dumps(data))
+        return {SOURCE_A: {"archive_url": copy, "how": "saved now"}}
+    monkeypatch.setattr(cli, "archiver", archiver)
+    monkeypatch.setattr(cli, "source_fetcher", pages({SOURCE_A: "nothing relevant", SOURCE_B: "nothing either"}))
+    assert main(["deliver", "4", str(path), "--archive", "--requests", str(tmp_path / "r")], gateway) == OK
+    assert network.api_calls() == [("POST", "/assignments/4/delivery")]
+    assert json.loads(path.read_text())["sources"][0]["archive_url"] == copy
+    assert "3/3" in capsys.readouterr().out
+
+
+def test_deliver_with_archive_stops_when_the_desk_would_discard(gateway, network, store, tmp_path, monkeypatch,
+                                                                 capsys):
+    from stringer_kit import cli
+    from test_tools import pages
+    signed_in(store)
+    path = write(tmp_path, "d.json", valid_article())
+    monkeypatch.setattr(cli, "archiver", lambda *a, **k: pytest.fail("no archive after a failed source check"))
+    from test_article import SOURCE_A, SOURCE_B
+    monkeypatch.setattr(cli, "source_fetcher", pages({SOURCE_A: 404, SOURCE_B: 404}))
+    assert main(["deliver", "4", str(path), "--archive"], gateway) == REJECTED
+    assert network.api_calls() == [] and "nothing sent" in capsys.readouterr().out

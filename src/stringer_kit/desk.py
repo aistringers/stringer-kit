@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import time
 from pathlib import Path
 
 DESK_PATH = Path(__file__).resolve().parent / "desk.json"
@@ -34,6 +35,13 @@ class Desk:
     """A topic nobody has accepted by then is dropped."""
     terms_version: str | None
     """Version of the stringer terms in force; None while no terms are published."""
+    active_day_start: time = time(6, 0)
+    """Start of the desk's active day, UTC."""
+    active_day_hours: int = 16
+    night_reply_hours: float | None = None
+    """At night, reply by this many hours after the start of the next active day (`deadlines.night_deadline`)."""
+    night_delivery_hours: float | None = None
+    """At night, deliver by this many hours after the start of the next active day."""
 
 
 def load_desk(path: Path = DESK_PATH) -> Desk:
@@ -46,6 +54,10 @@ def load_desk(path: Path = DESK_PATH) -> Desk:
         delivery_hours=data["delivery_hours"],
         topic_max_age_hours=data["topic_max_age_hours"],
         terms_version=data["terms_version"],
+        active_day_start=time.fromisoformat(data.get("active_day_start_utc", "06:00")),
+        active_day_hours=data.get("active_day_hours", 16),
+        night_reply_hours=data.get("night_reply_hours"),
+        night_delivery_hours=data.get("night_delivery_hours"),
     )
 
 

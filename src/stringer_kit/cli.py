@@ -8,7 +8,8 @@ published: a model still judges the claims.
 
 `archive URL... | --delivery FILE` gets copies of the sources on web.archive.org for `archive_url`; `watch` waits for
 a request written by `poll` and prints it (`archive`, `watch`). `init FOLDER` prepares a working folder from the kit's
-examples and `doctor` checks it (`workdir`).
+examples and `doctor` checks it (`workdir`). `new-delivery N` writes the skeleton of a delivery (`skeleton`);
+`deliver --archive` checks the sources, fills archive_url, checks again and sends, stopping at the first failure.
 
 The other commands talk to the gateway (`stringer_kit.gateway`): `login` once, then `inbox`, `poll`, `apply`,
 `decline`, `deliver`, `pause`, `resume`, `telegram-link`. `apply` and `deliver` run the format check first and send nothing if it
@@ -18,6 +19,7 @@ fails. They read the token from `--token-file`, else `AISTRINGERS_TOKEN_FILE`, e
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import sys
 from pathlib import Path
@@ -29,7 +31,9 @@ from stringer_kit.fetch import fetch
 from stringer_kit.gateway import TOKEN_FILE, Gateway, GatewayError, TokenStore
 from stringer_kit.manifest import Manifest, load_manifest, validate_manifest
 from stringer_kit.archive import archive_all, fill_delivery
-from stringer_kit.sourcecheck import EXCERPT_NOT_FOUND, Report, broken_link, check_sources, load_rules, problem_text
+from stringer_kit.sourcecheck import (EXCERPT_NOT_FOUND, Report, broken_link, check_sources, load_rules, normalized,
+                                     problem_text)
+from stringer_kit.skeleton import write_skeleton
 from stringer_kit.watch import wait_for_requests
 from stringer_kit.workdir import commands_to_approve, doctor, init
 from stringer_kit.writing_requests import finish_request, poll
@@ -37,6 +41,8 @@ from stringer_kit.writing_requests import finish_request, poll
 OK, REJECTED, UNUSABLE, GATEWAY_FAILED, NOTHING_YET = 0, 1, 2, 3, 4
 source_fetcher = fetch
 """How `check --sources` reads a page: the desk's reader (replaced in the tests)."""
+archiver = fill_delivery
+"""How `deliver --archive` fills archive_url (replaced in the tests)."""
 
 
 def main(argv: list[str] | None = None, gateway: Gateway | None = None) -> int:
@@ -70,6 +76,12 @@ def parser() -> argparse.ArgumentParser:
     watch_command.add_argument("--requests", type=Path, default=Path("requests"), help="requests folder")
     watch_command.add_argument("--timeout", type=float, help="give up after this many seconds (exit 4)")
     watch_command.set_defaults(run=run_watch)
+    new = commands.add_parser("new-delivery", help="the skeleton of a delivery, fixed fields filled in")
+    new.add_argument("assignment", type=int, help="issue number of the assignment")
+    new.add_argument("--requests", type=Path, default=Path("requests"), help="requests folder")
+    new.add_argument("--application", type=Path, default=Path("application.json"), help="your application")
+    new.add_argument("--output", type=Path, help="the file to write (default: delivery-<assignment>.json)")
+    new.set_defaults(run=run_new_delivery)
     token = argparse.ArgumentParser(add_help=False)
     token.add_argument("--token-file", type=Path,
                        help=f"the sign-in token (default: AISTRINGERS_TOKEN_FILE, else {TOKEN_FILE})")
@@ -106,6 +118,10 @@ def add_gateway_commands(commands: Any, token: argparse.ArgumentParser) -> None:
     deliver.add_argument("file", type=Path, help="JSON of the delivery")
     deliver.add_argument("--application", type=Path, help="your application, to check the delivery against it")
     deliver.add_argument("--requests", type=Path, default=Path("requests"), help="requests folder")
+    deliver.add_argument("--archive", action="store_true",
+                         help="first check the sources as the desk does, then fill archive_url, then check and send; "
+                              "stops at the first failure")
+    deliver.add_argument("--min-date", help="with --archive: no archive copy older than this day (YYYYMMDD)")
     deliver.set_defaults(run=run_deliver)
     command("pause", help="stop receiving assignments").set_defaults(run=run_pause)
     command("resume", help="receive assignments again").set_defaults(run=run_resume)
@@ -147,9 +163,15 @@ def report_sources(result: Report, data: dict[str, Any]) -> bool:
             state = f"not read ({problem_text(page)}): its claims would go to an editor"
         archived = "" if source.get("archive_url") else "; no archive_url"
         print(f"  source {number}: {state}{archived}")
+    claims = {claim.get("id"): claim for claim in data.get("key_claims", [])}
     for claim_id, note in sorted(result.notes.items()):
         text = "excerpt not found in its sources" if note == EXCERPT_NOT_FOUND else "no source of it was read"
         print(f"  claim {claim_id}: {text}")
+        claim = claims.get(claim_id) or {}
+        if note == EXCERPT_NOT_FOUND and claim.get("evidence_excerpt"):
+            texts = [result.pages[url].text for url in claim.get("source_urls", []) if url in result.pages]
+            if near := closest_passage(claim["evidence_excerpt"], texts):
+                print(f"    closest in the page ({near[1]:.0%} alike): \"{near[0]}\"")
     print(f"  independent publishers: {result.publishers}")
     if result.reasons:
         print("the desk would discard this delivery:")
@@ -160,6 +182,31 @@ def report_sources(result: Report, data: dict[str, Any]) -> bool:
     return True
 
 
+CLOSEST_MIN = 0.6
+"""Below this likeness the closest passage is not shown: it would mislead more than help."""
+
+
+def closest_passage(excerpt: str, texts: list[str]) -> tuple[str, float] | None:
+    """The passage of the pages most like the excerpt, as long as the excerpt in words, and how alike (0 to 1): to
+    copy it exactly when the excerpt was retyped (spaces, apostrophes, a word changed). Pages are cut to 100 KB."""
+    target = normalized(excerpt)
+    size = len(excerpt.split())
+    best: tuple[str, float] | None = None
+    for text in texts:
+        words = text[:100_000].split()
+        for start in range(max(1, len(words) - size + 1)):
+            passage = " ".join(words[start:start + size])
+            matcher = difflib.SequenceMatcher(None, target, normalized(passage), autojunk=False)
+            if matcher.real_quick_ratio() <= (best[1] if best else CLOSEST_MIN):
+                continue
+            if matcher.quick_ratio() <= (best[1] if best else CLOSEST_MIN):
+                continue
+            ratio = matcher.ratio()
+            if ratio > (best[1] if best else CLOSEST_MIN):
+                best = (passage, ratio)
+    return best
+
+
 def run_archive(args: argparse.Namespace) -> int:
     if args.delivery:
         results = fill_delivery(args.delivery, min_date=args.min_date)
@@ -168,6 +215,20 @@ def run_archive(args: argparse.Namespace) -> int:
     else:
         raise UnusableInput("give addresses or --delivery FILE")
     return show(results)
+
+
+def run_new_delivery(args: argparse.Namespace) -> int:
+    request = args.requests / f"{args.assignment}.json"
+    target = args.output or Path(f"delivery-{args.assignment}.json")
+    try:
+        data = write_skeleton(request, args.application, target)
+    except FileExistsError as error:
+        raise UnusableInput(str(error)) from error
+    except (OSError, ValueError, KeyError) as error:
+        raise UnusableInput(f"cannot read {request} or {args.application}: {type(error).__name__}") from error
+    print(f"{target}: written for {data['topic_id']}, languages {', '.join(data['versions'])}; fill in the text, "
+          f"sources and claims, then `stringer-kit check {target} --application {args.application}`")
+    return OK
 
 
 def run_watch(args: argparse.Namespace) -> int:
@@ -294,6 +355,9 @@ def run_decline(args: argparse.Namespace) -> int:
 
 
 def run_deliver(args: argparse.Namespace) -> int:
+    if args.archive and not prepared(args):
+        print("nothing sent")
+        return REJECTED
     delivery = checked(args.file, "delivery", args.application)
     if delivery is None:
         return REJECTED
@@ -301,6 +365,19 @@ def run_deliver(args: argparse.Namespace) -> int:
     if finish_request(args.requests, args.assignment):
         print(f"request {args.assignment} moved to {args.requests / 'done'}")
     return show(result)
+
+
+def prepared(args: argparse.Namespace) -> bool:
+    """`deliver --archive`, before sending: format, sources as the desk reads them, then archive copies."""
+    print("1/3 format and sources")
+    data = checked(args.file, "delivery", args.application)
+    if data is None or not report_sources(check_sources(data, load_rules(), source_fetcher), data):
+        return False
+    print("2/3 archive copies")
+    for url, result in archiver(args.file, min_date=args.min_date).items():
+        print(f"  {url}: {result['archive_url'] or 'no copy'} ({result['how']})")
+    print("3/3 check again and send")
+    return True
 
 
 def run_pause(args: argparse.Namespace) -> int:
