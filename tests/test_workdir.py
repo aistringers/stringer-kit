@@ -84,3 +84,9 @@ def test_token_file_option_and_a_clear_error(tmp_path, capsys):
 def test_init_command(tmp_path, capsys):
     assert main(["init", str(tmp_path / "w"), "--token-file", str(tmp_path / "t.json")]) == OK
     assert "stringer-kit doctor" in capsys.readouterr().out
+
+
+def test_a_crontab_line_written_with_home_counts(tmp_path):
+    from stringer_kit.workdir import crontab_check
+    assert crontab_check(tmp_path, "*/20 * * * * WORKDIR=$HOME/work $HOME/work/poll-cron.sh\n").ok
+    assert not crontab_check(tmp_path, "# */20 * * * * poll-cron.sh\n").ok

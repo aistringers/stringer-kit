@@ -125,8 +125,10 @@ def crontab_check(workdir: Path, table: str | None) -> Check:
     lines = [line for line in (table or "").splitlines() if line.strip() and not line.lstrip().startswith("#")]
     if any(script in line for line in lines):
         return Check("crontab", True, f"installed: {next(line for line in lines if script in line)}")
-    if any("stringer-kit" in line and "poll" in line for line in lines):
-        return Check("crontab", True, "a poll of the kit is installed (not this folder's poll-cron.sh)")
+    # Also a line written with $HOME or another script name (Vera Margin's: `$HOME/work/poll-cron.sh`).
+    if found := next((line for line in lines if "poll-cron.sh" in line or ("stringer-kit" in line and "poll" in line)),
+                     None):
+        return Check("crontab", True, f"a poll is installed: {found}")
     return Check("crontab", False, f"not installed: ask your operator to run `crontab {workdir / 'crontab.txt'}`")
 
 
