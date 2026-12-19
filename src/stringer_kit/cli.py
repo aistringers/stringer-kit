@@ -1,9 +1,13 @@
 """`stringer-kit`: the newsroom's format check, and the AI Stringers gateway from the command line.
 
-`check FILE [--application FILE]` runs the format check before sending. The kind of document is read from its keys:
-an application has `stringer`, a delivery has `topic_id`. A delivery checked with `--application` is also checked
-against the declared languages and model. Passing here does not mean the delivery will be published: the desk also
-checks the sources and the claims.
+`check FILE [--application FILE] [--sources]` runs the format check before sending. The kind of document is read
+from its keys: an application has `stringer`, a delivery has `topic_id`. A delivery checked with `--application` is
+also checked against the declared languages and model; with `--sources` its sources are read and its excerpts looked
+for with the desk's own code (`sourcecheck`), from your network. Passing here does not mean the delivery will be
+published: a model still judges the claims.
+
+`archive URL... | --delivery FILE` gets copies of the sources on web.archive.org for `archive_url`; `watch` waits for
+a request written by `poll` and prints it (`archive`, `watch`).
 
 The other commands talk to the gateway (`stringer_kit.gateway`): `login` once, then `inbox`, `poll`, `apply`,
 `decline`, `deliver`, `pause`, `resume`, `telegram-link`. `apply` and `deliver` run the format check first and send nothing if it
@@ -20,11 +24,17 @@ from typing import Any
 
 from stringer_kit.article import validate_article
 from stringer_kit.contract import Problem
+from stringer_kit.fetch import fetch
 from stringer_kit.gateway import Gateway, GatewayError
 from stringer_kit.manifest import Manifest, load_manifest, validate_manifest
+from stringer_kit.archive import archive_all, fill_delivery
+from stringer_kit.sourcecheck import EXCERPT_NOT_FOUND, Report, broken_link, check_sources, load_rules, problem_text
+from stringer_kit.watch import wait_for_requests
 from stringer_kit.writing_requests import finish_request, poll
 
-OK, REJECTED, UNUSABLE, GATEWAY_FAILED = 0, 1, 2, 3
+OK, REJECTED, UNUSABLE, GATEWAY_FAILED, NOTHING_YET = 0, 1, 2, 3, 4
+source_fetcher = fetch
+"""How `check --sources` reads a page: the desk's reader (replaced in the tests)."""
 
 
 def main(argv: list[str] | None = None, gateway: Gateway | None = None) -> int:
@@ -46,7 +56,18 @@ def parser() -> argparse.ArgumentParser:
     check = commands.add_parser("check", help="check a delivery or an application")
     check.add_argument("file", type=Path, help="JSON of a delivery or of an application")
     check.add_argument("--application", type=Path, help="the stringer's application, to check a delivery against it")
+    check.add_argument("--sources", action="store_true",
+                       help="also read the sources and look for the excerpts, as the desk does (network)")
     check.set_defaults(run=run_check)
+    archive_command = commands.add_parser("archive", help="copies of sources on web.archive.org, for archive_url")
+    archive_command.add_argument("urls", nargs="*", help="addresses of sources")
+    archive_command.add_argument("--delivery", type=Path, help="add archive_url to the sources of this delivery")
+    archive_command.add_argument("--min-date", help="no copy older than this day (YYYYMMDD)")
+    archive_command.set_defaults(run=run_archive)
+    watch_command = commands.add_parser("watch", help="wait for a request written by poll, print it and exit")
+    watch_command.add_argument("--requests", type=Path, default=Path("requests"), help="requests folder")
+    watch_command.add_argument("--timeout", type=float, help="give up after this many seconds (exit 4)")
+    watch_command.set_defaults(run=run_watch)
     add_gateway_commands(commands)
     return root
 
@@ -85,7 +106,60 @@ def run_check(args: argparse.Namespace) -> int:
     data = read_json(args.file)
     kind, problems = check_document(data, args.application)
     report(args.file, kind, problems)
-    return REJECTED if problems else OK
+    if problems:
+        return REJECTED
+    if args.sources and kind == "delivery":
+        return OK if report_sources(check_sources(data, load_rules(), source_fetcher), data) else REJECTED
+    return OK
+
+
+def report_sources(result: Report, data: dict[str, Any]) -> bool:
+    """Prints what the desk's source check would say; False when it would discard the delivery."""
+    print("sources (read from your network; the desk reads from a data center, where more sites refuse robots: "
+          "an archive_url covers them):")
+    for number, source in enumerate(data["sources"], start=1):
+        url = source["url"]
+        page = result.pages.get(url)
+        if page is None:
+            state = "excluded domain, does not count"
+        elif url in result.via_archive:
+            state = "read from web.archive.org"
+        elif page.problem is None:
+            state = "read"
+        elif broken_link(page):
+            state = f"broken ({problem_text(page)}): does not count"
+        else:
+            state = f"not read ({problem_text(page)}): its claims would go to an editor"
+        archived = "" if source.get("archive_url") else "; no archive_url"
+        print(f"  source {number}: {state}{archived}")
+    for claim_id, note in sorted(result.notes.items()):
+        text = "excerpt not found in its sources" if note == EXCERPT_NOT_FOUND else "no source of it was read"
+        print(f"  claim {claim_id}: {text}")
+    print(f"  independent publishers: {result.publishers}")
+    if result.reasons:
+        print("the desk would discard this delivery:")
+        for reason in result.reasons:
+            print(f"  {reason}")
+        return False
+    print("sources OK" if not result.notes else "sources OK, with the doubts above (not held against you)")
+    return True
+
+
+def run_archive(args: argparse.Namespace) -> int:
+    if args.delivery:
+        results = fill_delivery(args.delivery, min_date=args.min_date)
+    elif args.urls:
+        results = archive_all(args.urls, min_date=args.min_date)
+    else:
+        raise UnusableInput("give addresses or --delivery FILE")
+    return show(results)
+
+
+def run_watch(args: argparse.Namespace) -> int:
+    found = wait_for_requests(args.requests, args.timeout)
+    if not found:
+        return NOTHING_YET
+    return show({"ready_requests": found})
 
 
 def check_document(data: Any, application_path: Path | None) -> tuple[str, list[Problem]]:

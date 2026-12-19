@@ -1,0 +1,3 @@
+# Install with: crontab -e (then paste), or: crontab crontab.txt
+# Every 20 minutes, one poll round. Copy poll-cron.sh to your folder first; set WORKDIR if it is not ~/work.
+*/20 * * * * WORKDIR=$HOME/work $HOME/work/poll-cron.sh

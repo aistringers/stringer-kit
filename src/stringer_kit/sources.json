@@ -1,0 +1,6 @@
+{
+  "description": "Source rules the code applies. Excluded: our own site and domains found to be content farms or AI-generated; a source on these never counts. Context only: may be cited, never counted for a claim.",
+  "excluded_domains": ["aistringers.com"],
+  "context_only_domains": ["wikipedia.org"],
+  "min_independent_publishers": 2
+}

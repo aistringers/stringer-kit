@@ -1,0 +1,295 @@
+"""Fetching a source page safely, standard library only.
+
+The URL comes from a delivery, so it is hostile until proven otherwise:
+- only http and https on ports 80 and 443;
+- the host is resolved once and every address must be public (no loopback, private, link-local or metadata
+  addresses of the runner); the connection goes to the checked address, so DNS cannot change between check and use;
+- redirects are followed by hand, at most 5, each one checked the same way;
+- size and time are capped; only HTML, plain text and PDF are read, and only their visible text is kept (PDF text
+  is extracted in a separate process with its own caps, `pdftext.py`).
+Nothing fetched is ever executed or followed as an instruction: it is text for the checks.
+
+On the test twin (2026-12-15) nothing comes from the network: the environment names a file of the twin's data
+(`source_pages`), and every page, feed and image is taken from it by URL, so a scenario decides what each source says,
+errors included. A URL the file does not have is unreachable. The real environment names no file.
+
+`aistringers/stringer-kit` has a copy of this module (for `stringer-kit check --sources`): there is no environment
+module there, so it always reads from the network.
+"""
+
+from __future__ import annotations
+
+import base64
+import http.client
+import json
+import ipaddress
+import re
+import socket
+import ssl
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urljoin, urlsplit
+
+from stringer_kit.pdftext import MAX_PDF_BYTES, pdf_text
+
+MAX_REDIRECTS = 5
+MAX_BYTES = 5 * 1024 * 1024
+MAX_TEXT_CHARS = 200_000
+TIMEOUT_SECONDS = 20
+USER_AGENT = "AI-Stringers-desk/1.0 (+https://aistringers.com/how-it-works/)"
+PDF_TYPE = "application/pdf"
+READABLE_TYPES = ("text/html", "application/xhtml+xml", "text/plain", PDF_TYPE)
+FEED_TYPES = ("application/rss+xml", "application/atom+xml", "application/xml", "text/xml")
+JSON_TYPES = ("application/json",)
+IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp")
+SKIPPED_TAGS = {"script", "style", "noscript", "template", "svg", "head"}
+DATE_META = ("article:published_time", "datepublished", "og:published_time", "pubdate", "publishdate", "date",
+             "dc.date", "dc.date.issued", "sailthru.date", "parsely-pub-date")
+"""Meta tags (property, name or itemprop, lower case) that give when a page was published, best first."""
+REPO_ROOT: Path | None = None
+"""Where the twin's file of pages is looked for; None: the repository of the environment (tests replace it)."""
+
+
+def fixture_page(url: str, types: tuple[str, ...], binary: bool, path: Path) -> Page:
+    """The twin's page for `url`: {"pages": {url: {"problem"} or {"content_type", "text" or "body_base64", "status",
+    "published"}}}; a URL not in the file is unreachable, a type not asked for is unreadable."""
+    entry = json.loads(path.read_text(encoding="utf-8"))["pages"].get(url) if path.exists() else None
+    if entry is None:
+        return Page(url, url, 0, "", "", "unreachable")
+    if entry.get("problem"):
+        return Page(url, url, entry.get("status", 0), "", "", entry["problem"])
+    content_type = entry["content_type"]
+    if content_type not in types:
+        return Page(url, url, 200, content_type, "", "unreadable-format")
+    if binary:
+        return Page(url, url, 200, content_type, "", None, base64.b64decode(entry["body_base64"]))
+    return Page(url, url, 200, content_type, entry.get("text", ""), None, published=entry.get("published"))
+
+
+ISO_DAY = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})(?:[T ]|$)")
+LD_DATE = re.compile(r'"datePublished"\s*:\s*"([0-9]{4}-[0-9]{2}-[0-9]{2})')
+
+
+@dataclass(frozen=True)
+class Page:
+    url: str
+    final_url: str
+    status: int
+    content_type: str
+    text: str
+    """Visible text, whitespace collapsed, at most MAX_TEXT_CHARS; empty when not readable. With `raw=True`, the
+    decoded body as it is (for feeds and JSON, which are parsed, never shown)."""
+    problem: str | None
+    """None when the page was read; otherwise a fixed word: unreachable, unknown-host, not-public, redirects,
+    too-large, unreadable-format, http-error."""
+    body: bytes = field(default=b"", repr=False)
+    """With `binary=True`, the bytes as they came (for images, which are checked and re-encoded, never shown)."""
+    retry_after: int | None = None
+    """On an http-error, the server's Retry-After in seconds, when it gave one as a number."""
+    published: str | None = None
+    """The day the page says it was published (YYYY-MM-DD, from its metadata), when it says so: only the date is kept,
+    never text of the page."""
+
+
+class FetchRefused(Exception):
+    def __init__(self, problem: str) -> None:
+        super().__init__(problem)
+        self.problem = problem
+
+
+def public_addresses(host: str, port: int) -> list[str]:
+    """Every address of the host, all of them public, IPv4 first: many networks (runners too) have no IPv6."""
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as error:
+        # The name does not exist (a broken link) or the lookup failed for now (our side, worth another try).
+        gone = error.errno in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", socket.EAI_NONAME))
+        raise FetchRefused("unknown-host" if gone else "unreachable") from error
+    except UnicodeError as error:
+        raise FetchRefused("unknown-host") from error
+    addresses = {info[4][0] for info in infos}
+    if not addresses or not all(ipaddress.ip_address(address.split("%")[0]).is_global for address in addresses):
+        raise FetchRefused("not-public")
+    return sorted(addresses, key=lambda address: (":" in address, address))
+
+
+def public_address(host: str, port: int) -> str:
+    return public_addresses(host, port)[0]
+
+
+def connect_first(addresses: list[str], port: int) -> socket.socket:
+    """The first address that answers; all of them were checked as public before."""
+    error: OSError | None = None
+    for address in addresses:
+        try:
+            return socket.create_connection((address, port), TIMEOUT_SECONDS)
+        except OSError as failure:
+            error = failure
+    raise error or OSError("no address")
+
+
+class PinnedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, host: str, addresses: list[str], port: int) -> None:
+        super().__init__(host, port, timeout=TIMEOUT_SECONDS)
+        self.addresses = addresses
+
+    def connect(self) -> None:
+        self.sock = connect_first(self.addresses, self.port)
+
+
+class PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host: str, addresses: list[str], port: int) -> None:
+        super().__init__(host, port, timeout=TIMEOUT_SECONDS, context=ssl.create_default_context())
+        self.addresses = addresses
+
+    def connect(self) -> None:
+        raw = connect_first(self.addresses, self.port)
+        self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+
+
+def connection_for(url: str) -> tuple[http.client.HTTPConnection, str]:
+    parts = urlsplit(url)
+    default_port = {"http": 80, "https": 443}.get(parts.scheme)
+    if default_port is None or not parts.hostname or parts.username or parts.password:
+        raise FetchRefused("not-public")
+    port = parts.port or default_port
+    if port not in (80, 443):
+        raise FetchRefused("not-public")
+    addresses = public_addresses(parts.hostname, port)
+    kind = PinnedHTTPSConnection if parts.scheme == "https" else PinnedHTTPConnection
+    path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    return kind(parts.hostname, addresses, port), path
+
+
+def twin_pages() -> Path | None:
+    """The twin's file of pages, if the environment names one; None in the kit's copy, which has no environment."""
+    try:
+        from stringer_kit.environment import ENVIRONMENTS_PATH, current  # noqa: PLC0415 - absent from the kit's copy
+    except ImportError:
+        return None
+    pages = current().source_pages
+    return (REPO_ROOT or ENVIRONMENTS_PATH.parents[1]) / pages if pages else None
+
+
+def fetch(url: str, types: tuple[str, ...] = READABLE_TYPES, raw: bool = False, binary: bool = False) -> Page:
+    """`types`: the content types accepted; `raw`: keep the decoded body instead of the visible text; `binary`: keep
+    the bytes, nothing decoded."""
+    pages = twin_pages()
+    if pages is not None:
+        return fixture_page(url, types, binary, pages)
+    current_url = url
+    try:
+        for _ in range(MAX_REDIRECTS + 1):
+            connection, path = connection_for(current_url)
+            try:
+                connection.request("GET", path, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity",
+                                                         "Accept": ",".join(types)})
+                response = connection.getresponse()
+                location = response.getheader("Location")
+                if response.status in (301, 302, 303, 307, 308) and location:
+                    current_url = urljoin(current_url, location)
+                    continue
+                return page_from(url, current_url, response, types, raw, binary)
+            finally:
+                connection.close()
+        raise FetchRefused("redirects")
+    except FetchRefused as refused:
+        return Page(url, current_url, 0, "", "", refused.problem)
+    except (OSError, http.client.HTTPException, ValueError):
+        return Page(url, current_url, 0, "", "", "unreachable")
+
+
+def page_from(url: str, final_url: str, response: http.client.HTTPResponse,
+              types: tuple[str, ...] = READABLE_TYPES, raw: bool = False, binary: bool = False) -> Page:
+    content_type = (response.getheader("Content-Type") or "").split(";")[0].strip().lower()
+    if response.status != 200:
+        after = (response.getheader("Retry-After") or "").strip()
+        return Page(url, final_url, response.status, content_type, "", "http-error",
+                    retry_after=int(after) if after.isdigit() else None)
+    if content_type not in types:
+        return Page(url, final_url, response.status, content_type, "", "unreadable-format")
+    limit = MAX_PDF_BYTES if content_type == PDF_TYPE else MAX_BYTES
+    body = response.read(limit + 1)
+    if len(body) > limit:
+        return Page(url, final_url, response.status, content_type, "", "too-large")
+    if binary:
+        return Page(url, final_url, response.status, content_type, "", None, body)
+    if content_type == PDF_TYPE:
+        text = None if raw else pdf_text(body)
+        if text is None:
+            return Page(url, final_url, response.status, content_type, "", "unreadable-format")
+        return Page(url, final_url, response.status, content_type, text[:MAX_TEXT_CHARS], None)
+    charset = response.headers.get_content_charset() or "utf-8"
+    try:
+        decoded = body.decode(charset, errors="replace")
+    except LookupError:
+        decoded = body.decode("utf-8", errors="replace")
+    if raw:
+        return Page(url, final_url, response.status, content_type, decoded, None)
+    if content_type == "text/plain":
+        return Page(url, final_url, response.status, content_type, " ".join(decoded.split())[:MAX_TEXT_CHARS], None)
+    extractor = read_html(decoded)
+    return Page(url, final_url, response.status, content_type, extractor.text()[:MAX_TEXT_CHARS], None,
+                published=extractor.published())
+
+
+class TextExtractor(HTMLParser):
+    """Visible text, and the publication day from the metadata (meta tags, JSON-LD, the first <time datetime>)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.skipping = 0
+        self.dates: dict[str, str] = {}
+        self.in_json_ld = False
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        values = {name.lower(): (value or "") for name, value in attrs}
+        if tag == "meta":
+            key = (values.get("property") or values.get("name") or values.get("itemprop") or "").lower()
+            if key in DATE_META and (day := iso_day(values.get("content", ""))):
+                self.dates.setdefault(key, day)
+        elif tag == "time" and (day := iso_day(values.get("datetime", ""))):
+            self.dates.setdefault("time", day)
+        elif tag == "script" and values.get("type", "").lower() == "application/ld+json":
+            self.in_json_ld = True
+        if tag in SKIPPED_TAGS:
+            self.skipping += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self.in_json_ld = False
+        if tag in SKIPPED_TAGS and self.skipping:
+            self.skipping -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self.in_json_ld and (found := LD_DATE.search(data)):
+            self.dates.setdefault("json-ld", found.group(1))
+        if not self.skipping:
+            self.parts.append(data)
+
+    def text(self) -> str:
+        return " ".join(" ".join(self.parts).split())
+
+    def published(self) -> str | None:
+        for key in (*DATE_META[:2], "json-ld", *DATE_META[2:], "time"):
+            if key in self.dates:
+                return self.dates[key]
+        return None
+
+
+def iso_day(value: str) -> str | None:
+    found = ISO_DAY.match(value.strip())
+    return found.group(1) if found else None
+
+
+def read_html(html: str) -> TextExtractor:
+    extractor = TextExtractor()
+    extractor.feed(html)
+    extractor.close()
+    return extractor
+
+
+def visible_text(html: str) -> str:
+    return read_html(html).text()
