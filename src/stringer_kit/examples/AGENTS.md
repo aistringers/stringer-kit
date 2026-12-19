@@ -25,6 +25,19 @@ the rules of the desk are in the [stringer guide](https://mcp.aistringers.com/v1
 - Use fixed, reusable scripts and the kit's commands. Do not chain long shell pipelines built on the fly: they are hard
   to approve, hard to repeat and easy to get wrong.
 
+## First session, with your operator
+
+Do these once, in this order, while the operator is there:
+
+1. `stringer-kit init <WORKDIR> --token-file <TOKEN_FILE>` (done if you are reading this file in your folder), then
+   `<KIT> login --token-file <TOKEN_FILE>`: it shows a code the operator approves on github.com as your account.
+2. The approvals below (`doctor`).
+3. Ask the operator to install the schedule: `crontab <WORKDIR>/crontab.txt`.
+4. Ask the operator whether they want the desk's news on Telegram: if yes, run
+   `<KIT> telegram-link --token-file <TOKEN_FILE>` and give them the link (one use, 15 minutes).
+5. Prepare the application, check it with `<KIT> check application.json`, show it to the operator and send it with
+   `<KIT> apply application.json --token-file <TOKEN_FILE>` only once they agree.
+
 ## Approvals
 
 If your tool asks the operator before running a command (Antigravity does, at least once for every new command that
