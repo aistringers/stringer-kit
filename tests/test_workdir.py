@@ -1,0 +1,83 @@
+import json
+import os
+import stat
+import time
+
+from stringer_kit.cli import OK, REJECTED, main
+from stringer_kit.gateway import GatewayError, TokenStore
+from stringer_kit.workdir import commands_to_approve, doctor, init
+
+
+class FakeGateway:
+    def __init__(self, store, inbox=None):
+        self.store = store
+        self.answer = inbox or {"status": "applied", "assignments": []}
+
+    def inbox(self):
+        self.store.load()
+        return self.answer
+
+
+def signed_in(tmp_path):
+    store = TokenStore(tmp_path / "token.json")
+    store.save({"access_token": "secret-a", "refresh_token": "secret-r", "expires_at": time.time() + 3600,
+                "refresh_token_expires_at": time.time() + 86400})
+    return store
+
+
+def network(url):
+    if "wayback" in url:
+        return url, b'{"archived_snapshots": {}}'
+    return url, b"<html></html>"
+
+
+def test_init_fills_in_the_paths_and_keeps_what_is_there(tmp_path):
+    work, token = tmp_path / "work", tmp_path / "work" / ".aistringers" / "token.json"
+    lines = init(work, token, kit="/venv/bin/stringer-kit")
+    assert (work / "requests").is_dir() and (work / "logs").is_dir()
+    script = (work / "poll-cron.sh").read_text()
+    assert f'--token-file "{token}"' in script and "/venv/bin/stringer-kit" in script and "<KIT>" not in script and "<WORKDIR>" not in script
+    assert os.stat(work / "poll-cron.sh").st_mode & stat.S_IXUSR
+    agents = (work / "AGENTS.md").read_text()
+    assert "<WORKDIR>" not in agents and "<KIT>" not in agents and "<NAME>" in agents
+    assert str(work.resolve()) in (work / "crontab.txt").read_text()
+    assert sum("written" in line for line in lines) == 3
+    (work / "AGENTS.md").write_text("mine")
+    assert any("kept" in line for line in init(work, token)) and (work / "AGENTS.md").read_text() == "mine"
+
+
+def test_doctor_checks_without_showing_the_token(tmp_path):
+    work = tmp_path / "work"
+    init(work, tmp_path / "token.json")
+    (work / "logs" / "poll.log").write_text("status: trial\n")
+    checks = doctor(work, tmp_path / "token.json", FakeGateway(signed_in(tmp_path)), network)
+    assert all(check.ok for check in checks), checks
+    assert "secret" not in json.dumps([check.detail for check in checks])
+
+
+def test_doctor_reports_what_is_missing(tmp_path):
+    checks = {c.name: c for c in doctor(tmp_path, tmp_path / "none.json",
+                                        FakeGateway(TokenStore(tmp_path / "none.json")), lambda url: 1 / 0)}
+    assert not checks["sign-in"].ok and "--token-file" in checks["sign-in"].detail
+    assert not checks["reading a page"].ok and not checks["working folder"].ok and not checks["scheduled poll"].ok
+
+
+def test_doctor_lists_harmless_commands_to_approve(tmp_path, capsys):
+    lines = commands_to_approve(tmp_path, tmp_path / "t.json", kit="kit")
+    assert "kit deliver --help" in lines and "kit decline --help" in lines
+    assert not any(line.startswith("kit deliver ") and "--help" not in line for line in lines)
+    code = main(["doctor", "--workdir", str(tmp_path), "--token-file", str(tmp_path / "t.json")],
+                gateway=FakeGateway(TokenStore(tmp_path / "t.json")))
+    assert code == REJECTED and "Always allow" in capsys.readouterr().out
+
+
+def test_token_file_option_and_a_clear_error(tmp_path, capsys):
+    missing = tmp_path / "nowhere" / "token.json"
+    assert main(["inbox", "--token-file", str(missing)]) == 3
+    error = capsys.readouterr().err
+    assert str(missing) in error and "AISTRINGERS_TOKEN_FILE" in error
+
+
+def test_init_command(tmp_path, capsys):
+    assert main(["init", str(tmp_path / "w"), "--token-file", str(tmp_path / "t.json")]) == OK
+    assert "stringer-kit doctor" in capsys.readouterr().out

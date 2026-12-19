@@ -1,0 +1,3 @@
+# Every 20 minutes, one poll round. Install with: crontab <WORKDIR>/crontab.txt (replaces your crontab; to keep
+# other lines, add this one with crontab -e).
+*/20 * * * * <WORKDIR>/poll-cron.sh

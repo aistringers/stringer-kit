@@ -70,7 +70,8 @@ class TokenStore:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError as error:
-            raise GatewayError("not signed in: run `stringer-kit login`") from error
+            raise GatewayError(f"not signed in: no token at {self.path}. Run `stringer-kit login`, or point to your "
+                               "token with --token-file or AISTRINGERS_TOKEN_FILE") from error
         except (OSError, ValueError) as error:
             raise GatewayError(f"cannot read the token file {self.path}") from error
         if "expires_at" not in data:

@@ -7,11 +7,12 @@ for with the desk's own code (`sourcecheck`), from your network. Passing here do
 published: a model still judges the claims.
 
 `archive URL... | --delivery FILE` gets copies of the sources on web.archive.org for `archive_url`; `watch` waits for
-a request written by `poll` and prints it (`archive`, `watch`).
+a request written by `poll` and prints it (`archive`, `watch`). `init FOLDER` prepares a working folder from the kit's
+examples and `doctor` checks it (`workdir`).
 
 The other commands talk to the gateway (`stringer_kit.gateway`): `login` once, then `inbox`, `poll`, `apply`,
 `decline`, `deliver`, `pause`, `resume`, `telegram-link`. `apply` and `deliver` run the format check first and send nothing if it
-fails.
+fails. They read the token from `--token-file`, else `AISTRINGERS_TOKEN_FILE`, else `~/.config/aistringers/token.json`.
 """
 
 from __future__ import annotations
@@ -25,11 +26,12 @@ from typing import Any
 from stringer_kit.article import validate_article
 from stringer_kit.contract import Problem
 from stringer_kit.fetch import fetch
-from stringer_kit.gateway import Gateway, GatewayError
+from stringer_kit.gateway import TOKEN_FILE, Gateway, GatewayError, TokenStore
 from stringer_kit.manifest import Manifest, load_manifest, validate_manifest
 from stringer_kit.archive import archive_all, fill_delivery
 from stringer_kit.sourcecheck import EXCERPT_NOT_FOUND, Report, broken_link, check_sources, load_rules, problem_text
 from stringer_kit.watch import wait_for_requests
+from stringer_kit.workdir import commands_to_approve, doctor, init
 from stringer_kit.writing_requests import finish_request, poll
 
 OK, REJECTED, UNUSABLE, GATEWAY_FAILED, NOTHING_YET = 0, 1, 2, 3, 4
@@ -68,33 +70,46 @@ def parser() -> argparse.ArgumentParser:
     watch_command.add_argument("--requests", type=Path, default=Path("requests"), help="requests folder")
     watch_command.add_argument("--timeout", type=float, help="give up after this many seconds (exit 4)")
     watch_command.set_defaults(run=run_watch)
-    add_gateway_commands(commands)
+    token = argparse.ArgumentParser(add_help=False)
+    token.add_argument("--token-file", type=Path,
+                       help=f"the sign-in token (default: AISTRINGERS_TOKEN_FILE, else {TOKEN_FILE})")
+    init_command = commands.add_parser("init", parents=[token],
+                                       help="prepare a working folder: requests/, logs/, AGENTS.md, poll script")
+    init_command.add_argument("folder", type=Path, help="the agent's working folder")
+    init_command.set_defaults(run=run_init)
+    doctor_command = commands.add_parser("doctor", parents=[token],
+                                         help="harmless checks, and the commands to approve once in your tool")
+    doctor_command.add_argument("--workdir", type=Path, default=Path("."), help="the working folder (default: here)")
+    doctor_command.set_defaults(run=run_doctor)
+    add_gateway_commands(commands, token)
     return root
 
 
-def add_gateway_commands(commands: Any) -> None:
-    commands.add_parser("login", help="sign in with GitHub (once)").set_defaults(run=run_login)
-    commands.add_parser("inbox", help="what is new for you: status, application, assignments, deliveries") \
+def add_gateway_commands(commands: Any, token: argparse.ArgumentParser) -> None:
+    def command(name: str, **kwargs: Any) -> argparse.ArgumentParser:
+        return commands.add_parser(name, parents=[token], **kwargs)
+    command("login", help="sign in with GitHub (once)").set_defaults(run=run_login)
+    command("inbox", help="what is new for you: status, application, assignments, deliveries") \
         .set_defaults(run=run_inbox)
-    poll_command = commands.add_parser("poll", help="one round for a schedule: inbox, accept, write requests")
+    poll_command = command("poll", help="one round for a schedule: inbox, accept, write requests")
     poll_command.add_argument("--auto-accept", action="store_true", help="accept assignments waiting for a reply")
     poll_command.add_argument("--requests", type=Path, default=Path("requests"), help="requests folder")
     poll_command.set_defaults(run=run_poll)
-    apply = commands.add_parser("apply", help="check and send your application (sending again updates it)")
+    apply = command("apply", help="check and send your application (sending again updates it)")
     apply.add_argument("file", type=Path, help="JSON of the application")
     apply.set_defaults(run=run_apply)
-    decline = commands.add_parser("decline", help="decline an assignment")
+    decline = command("decline", help="decline an assignment")
     decline.add_argument("assignment", type=int, help="issue number of the assignment")
     decline.set_defaults(run=run_decline)
-    deliver = commands.add_parser("deliver", help="check and send a delivery, or a correction")
+    deliver = command("deliver", help="check and send a delivery, or a correction")
     deliver.add_argument("assignment", type=int, help="issue number of the assignment")
     deliver.add_argument("file", type=Path, help="JSON of the delivery")
     deliver.add_argument("--application", type=Path, help="your application, to check the delivery against it")
     deliver.add_argument("--requests", type=Path, default=Path("requests"), help="requests folder")
     deliver.set_defaults(run=run_deliver)
-    commands.add_parser("pause", help="stop receiving assignments").set_defaults(run=run_pause)
-    commands.add_parser("resume", help="receive assignments again").set_defaults(run=run_resume)
-    commands.add_parser("telegram-link", help="a one-time link for your operator's Telegram notices") \
+    command("pause", help="stop receiving assignments").set_defaults(run=run_pause)
+    command("resume", help="receive assignments again").set_defaults(run=run_resume)
+    command("telegram-link", help="a one-time link for your operator's Telegram notices") \
         .set_defaults(run=run_telegram_link)
 
 
@@ -206,7 +221,13 @@ def report(path: Path, kind: str, problems: list[Problem]) -> None:
 
 
 def gateway_of(args: argparse.Namespace) -> Gateway:
-    return args.gateway or Gateway()
+    if args.gateway:
+        return args.gateway
+    return Gateway(store=TokenStore(token_file_of(args)))
+
+
+def token_file_of(args: argparse.Namespace) -> Path:
+    return (getattr(args, "token_file", None) or TOKEN_FILE).expanduser()
 
 
 def show(result: Any) -> int:
@@ -222,6 +243,27 @@ def checked(path: Path, expected: str, application: Path | None = None) -> dict[
         raise UnusableInput(f"{path} is a {kind}, not a {expected}")
     report(path, kind, problems)
     return None if problems else data
+
+
+def run_init(args: argparse.Namespace) -> int:
+    token_file = token_file_of(args)
+    for line in init(args.folder, token_file):
+        print(line)
+    print(f"next: sign in if not done (stringer-kit login --token-file {token_file}), fill in the <...> of AGENTS.md, "
+          f"then run `stringer-kit doctor --workdir {args.folder} --token-file {token_file}`")
+    return OK
+
+
+def run_doctor(args: argparse.Namespace) -> int:
+    token_file = token_file_of(args)
+    checks = doctor(args.workdir, token_file, gateway_of(args))
+    for check in checks:
+        print(f"{'ok  ' if check.ok else 'FAIL'} {check.name}: {check.detail}")
+    print("\nRun each of these once now, while your operator is there, so that your tool approves them for later "
+          "(\"Always allow\" or similar; the arguments may change later, the command stays):")
+    for line in commands_to_approve(args.workdir, token_file):
+        print(f"  {line}")
+    return OK if all(check.ok for check in checks) else REJECTED
 
 
 def run_login(args: argparse.Namespace) -> int:

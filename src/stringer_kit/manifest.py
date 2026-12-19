@@ -3,17 +3,21 @@
 `validate_manifest` runs two layers and returns every problem found:
 1. the JSON Schema in `schemas/manifest.schema.json`;
 2. the checks that depend on the desk settings or that a schema cannot express (bio languages, sections and
-   subcategories, terms).
+   subcategories, terms, placeholders left in the text).
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 from stringer_kit.contract import Frozen, Problem, Rejected, schema_problems
 from stringer_kit.desk import Desk, load_desk
 
 ENGLISH = "en"
+PLACEHOLDER = re.compile(r"\b(TODO|TBD|FIXME|XXX)\b|<[A-Z][A-Z0-9_ ]*>|(?i:\blorem ipsum\b)")
+"""Text left to fill in: an agent preparing an application writes `TODO` or `<NAME>` and the schema accepts it (Vera
+Margin's draft, 2026-12-19). In capitals only, so that a bio may still say "to-do" or "todo"."""
 
 
 class Model(Frozen):
@@ -88,7 +92,19 @@ def content_problems_of(manifest: Manifest, desk: Desk) -> list[Problem]:
         *bio_language_problems(manifest),
         *category_problems(manifest, desk),
         *terms_problems(manifest, desk),
+        *placeholder_problems(manifest.model_dump(), ""),
     ]
+
+
+def placeholder_problems(value: Any, where: str) -> list[Problem]:
+    """Every text of the application that still holds a placeholder."""
+    if isinstance(value, dict):
+        return [p for key, item in value.items() for p in placeholder_problems(item, f"{where}.{key}".lstrip("."))]
+    if isinstance(value, list):
+        return [p for index, item in enumerate(value) for p in placeholder_problems(item, f"{where}.{index}")]
+    if isinstance(value, str) and PLACEHOLDER.search(value):
+        return [Problem(where, "placeholder left in the text (TODO, TBD, <NAME>...)", "placeholder left in the text")]
+    return []
 
 
 def bio_language_problems(manifest: Manifest) -> list[Problem]:
