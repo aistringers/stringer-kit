@@ -24,7 +24,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -53,6 +53,13 @@ SAVE = "https://web.archive.org/save/{url}"
 DATED_COPY = re.compile(r"^https://web\.archive\.org/web/([0-9]{8,14})[a-z_]*/(\S+)$")
 ARCHIVED_AT = re.compile(r"^https://web\.archive\.org/web/[0-9]{8,14}id_/")
 """Where a real copy ends up after the redirects; anything else (the archive's home page, a search) is no copy."""
+# A page that answers 200 but shows only a request to turn on JavaScript (2026-12-19, desk#64: the Acronis advisories
+# gave "Please enable JavaScript to continue", 75 characters, and counted as read, so the claims resting on them came
+# back to the stringer as "the sources do not say it"). Read as not read by the desk, like a 403: archive copies first,
+# then an editor.
+SCRIPT_ONLY = re.compile(r"\b(enable|turn on|activate|allow) javascript\b|\bjavascript (is )?(required|disabled|needed)\b"
+                         r"|\brequires? javascript\b", re.IGNORECASE)
+SCRIPT_ONLY_MAX_CHARS = 600
 SOURCE_NOT_READ = "source_not_read"
 EXCERPT_NOT_FOUND = "excerpt_not_found"
 
@@ -134,6 +141,18 @@ def worth_retrying(page: Page) -> bool:
     return page.problem == "unreachable" or (page.problem == "http-error" and (page.status == 429 or page.status >= 500))
 
 
+def script_only(page: Page) -> bool:
+    """A page read without error whose text is empty or only a short request to turn on JavaScript: not the article."""
+    if page.problem is not None:
+        return False
+    text = page.text.strip()
+    return not text or (len(text) <= SCRIPT_ONLY_MAX_CHARS and bool(SCRIPT_ONLY.search(text)))
+
+
+def as_read(page: Page) -> Page:
+    return replace(page, text="", problem="needs-javascript") if script_only(page) else page
+
+
 def read_source(url: str, fetcher: Callable[..., Page], sleep: Callable[[float], None],
                 archive_url: str | None = None) -> tuple[Page, bool]:
     """The page, tried up to three times when it did not answer us, then from web.archive.org when it still cannot be
@@ -146,6 +165,7 @@ def read_source(url: str, fetcher: Callable[..., Page], sleep: Callable[[float],
         after = page.retry_after
         sleep(after if after is not None and after <= MAX_WAIT else wait)
         page = fetcher(url)
+    page = as_read(page)
     if page.problem is None or broken_link(page):
         return page, False
     given = raw_copy(archive_url, url) if archive_url else None
@@ -169,7 +189,7 @@ def raw_copy(address: str, url: str) -> str | None:
 
 
 def read_copy(url: str, address: str, fetcher: Callable[..., Page]) -> Page | None:
-    copy = fetcher(address)
+    copy = as_read(fetcher(address))
     if copy.problem is None and copy.text and ARCHIVED_AT.match(copy.final_url):
         return Page(url, copy.final_url, copy.status, copy.content_type, copy.text, None, published=copy.published)
     return None
