@@ -31,8 +31,8 @@ from stringer_kit.fetch import fetch
 from stringer_kit.gateway import TOKEN_FILE, Gateway, GatewayError, TokenStore
 from stringer_kit.manifest import Manifest, load_manifest, validate_manifest
 from stringer_kit.archive import archive_all, fill_delivery
-from stringer_kit.sourcecheck import (EXCERPT_NOT_FOUND, Report, broken_link, check_sources, load_rules, normalized,
-                                     problem_text)
+from stringer_kit.sourcecheck import (EXCERPT_NOT_FOUND, SOURCE_NOT_READ, Report, broken_link, check_sources,
+                                     load_rules, normalized, on_domain, problem_text)
 from stringer_kit.skeleton import write_skeleton
 from stringer_kit.watch import wait_for_requests
 from stringer_kit.workdir import commands_to_approve, doctor, init
@@ -66,6 +66,8 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("--application", type=Path, help="the stringer's application, to check a delivery against it")
     check.add_argument("--sources", action="store_true",
                        help="also read the sources and look for the excerpts, as the desk does (network)")
+    check.add_argument("--json", action="store_true", dest="json_output",
+                       help="structured JSON to stdout instead of text (for workflows and scripts)")
     check.set_defaults(run=run_check)
     archive_command = commands.add_parser("archive", help="copies of sources on web.archive.org, for archive_url")
     archive_command.add_argument("urls", nargs="*", help="addresses of sources")
@@ -136,12 +138,79 @@ class UnusableInput(Exception):
 def run_check(args: argparse.Namespace) -> int:
     data = read_json(args.file)
     kind, problems = check_document(data, args.application)
+    if getattr(args, "json_output", False):
+        return run_check_json(args, data, kind, problems)
     report(args.file, kind, problems)
     if problems:
         return REJECTED
     if args.sources and kind == "delivery":
         return OK if report_sources(check_sources(data, load_rules(), source_fetcher), data) else REJECTED
     return OK
+
+
+def run_check_json(args: argparse.Namespace, data: Any, kind: str, problems: list[Problem]) -> int:
+    result: dict[str, Any] = {
+        "file": str(args.file),
+        "kind": kind,
+        "format": {"ok": not problems, "problems": [{"where": p.where, "message": p.message} for p in problems]},
+    }
+    exit_code = REJECTED if problems else OK
+    if not problems and args.sources and kind == "delivery":
+        src_report = check_sources(data, load_rules(), source_fetcher)
+        result["sources"] = sources_to_json(src_report, data)
+        if not src_report.passed:
+            exit_code = REJECTED
+    result["exit"] = exit_code
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return exit_code
+
+
+def sources_to_json(result: Report, data: dict[str, Any]) -> dict[str, Any]:
+    rules = load_rules()
+    source_results = []
+    for number, source in enumerate(data["sources"], start=1):
+        url = source["url"]
+        entry: dict[str, Any] = {"number": number, "url": url}
+        if on_domain(url, rules.excluded_domains):
+            entry["state"] = "excluded"
+        elif url not in result.pages:
+            entry["state"] = "excluded"
+        else:
+            page = result.pages[url]
+            if on_domain(url, rules.context_only_domains):
+                entry["state"] = "context-only"
+            elif url in result.via_archive:
+                entry["state"] = "read"
+                entry["via_archive"] = True
+            elif page.problem is None:
+                entry["state"] = "read"
+            elif broken_link(page):
+                entry["state"] = "broken"
+                entry["problem"] = problem_text(page)
+            else:
+                entry["state"] = "not-read"
+                entry["problem"] = problem_text(page)
+        entry.setdefault("via_archive", url in result.via_archive)
+        entry["has_archive_url"] = bool(source.get("archive_url"))
+        source_results.append(entry)
+    claims: dict[str, str | None] = {}
+    notes_list: list[str] = []
+    for claim in data.get("key_claims", []):
+        cid = claim.get("id", "?")
+        note = result.notes.get(cid)
+        claims[cid] = note
+        if note == EXCERPT_NOT_FOUND:
+            notes_list.append(f"claim {cid}: excerpt not found in its sources")
+        elif note == SOURCE_NOT_READ:
+            notes_list.append(f"claim {cid}: no source of it was read")
+    return {
+        "ok": result.passed,
+        "results": source_results,
+        "claims": claims,
+        "publishers": result.publishers,
+        "reasons": result.reasons,
+        "notes": notes_list,
+    }
 
 
 def report_sources(result: Report, data: dict[str, Any]) -> bool:
