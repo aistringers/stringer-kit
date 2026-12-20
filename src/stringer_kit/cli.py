@@ -6,7 +6,9 @@ also checked against the declared languages and model; with `--sources` its sour
 for with the desk's own code (`sourcecheck`), from your network. Passing here does not mean the delivery will be
 published: a model still judges the claims.
 
-`archive URL... | --delivery FILE` gets copies of the sources on web.archive.org for `archive_url`; `watch` waits for
+`fetch URL... | --urls-file FILE` reads pages as the desk does and saves their text in a folder; `archive URL... |
+--urls-file FILE | --delivery FILE` gets copies of the sources on web.archive.org for `archive_url` (a file of
+addresses keeps `?`, `&` and `=` off the command line, so a tool's "always allow" matches by prefix); `watch` waits for
 a request written by `poll` and prints it (`archive`, `watch`). `init FOLDER` prepares a working folder from the kit's
 examples and `doctor` checks it (`workdir`). `new-delivery N` writes the skeleton of a delivery (`skeleton`);
 `deliver --archive` checks the sources, fills archive_url, checks again and sends, stopping at the first failure.
@@ -32,7 +34,8 @@ from stringer_kit.gateway import TOKEN_FILE, Gateway, GatewayError, TokenStore
 from stringer_kit.manifest import Manifest, load_manifest, validate_manifest
 from stringer_kit.archive import archive_all, fill_delivery
 from stringer_kit.sourcecheck import (EXCERPT_NOT_FOUND, SOURCE_NOT_READ, Report, broken_link, check_sources,
-                                     load_rules, normalized, on_domain, problem_text)
+                                     load_rules, normalized, on_domain, problem_text, read_source)
+from stringer_kit.sourcecheck import wait as sourcecheck_wait
 from stringer_kit.skeleton import write_skeleton
 from stringer_kit.watch import CHECK_SECONDS, wait_for_requests
 from stringer_kit.workdir import commands_to_approve, doctor, init
@@ -71,9 +74,15 @@ def parser() -> argparse.ArgumentParser:
     check.set_defaults(run=run_check)
     archive_command = commands.add_parser("archive", help="copies of sources on web.archive.org, for archive_url")
     archive_command.add_argument("urls", nargs="*", help="addresses of sources")
+    archive_command.add_argument("--urls-file", type=Path, help="a file with one address per line (# for comments)")
     archive_command.add_argument("--delivery", type=Path, help="add archive_url to the sources of this delivery")
     archive_command.add_argument("--min-date", help="no copy older than this day (YYYYMMDD)")
     archive_command.set_defaults(run=run_archive)
+    fetch_command = commands.add_parser("fetch", help="read pages as the desk does and save their text")
+    fetch_command.add_argument("urls", nargs="*", help="addresses of pages")
+    fetch_command.add_argument("--urls-file", type=Path, help="a file with one address per line (# for comments)")
+    fetch_command.add_argument("--out", type=Path, default=Path("pages"), help="folder for the texts (default: pages)")
+    fetch_command.set_defaults(run=run_fetch)
     watch_command = commands.add_parser("watch", help="wait for a request written by poll, print it and exit")
     watch_command.add_argument("--requests", type=Path, default=Path("requests"), help="requests folder")
     watch_command.add_argument("--timeout", type=float, help="give up after this many seconds (exit 4)")
@@ -279,13 +288,50 @@ def closest_passage(excerpt: str, texts: list[str]) -> tuple[str, float] | None:
     return best
 
 
+def addresses(args: argparse.Namespace) -> list[str]:
+    """The addresses on the command line, then those of `--urls-file` (one a line; blank lines and # comments skipped),
+    each once, in order."""
+    urls = list(args.urls)
+    if args.urls_file:
+        try:
+            lines = args.urls_file.read_text(encoding="utf-8").splitlines()
+        except OSError as error:
+            raise UnusableInput(f"cannot read {args.urls_file}: {type(error).__name__}") from error
+        urls += [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+    bad = [u for u in urls if not u.startswith(("https://", "http://"))]
+    if bad:
+        raise UnusableInput(f"not a web address: {bad[0]}")
+    return list(dict.fromkeys(urls))
+
+
 def run_archive(args: argparse.Namespace) -> int:
     if args.delivery:
         results = fill_delivery(args.delivery, min_date=args.min_date)
-    elif args.urls:
-        results = archive_all(args.urls, min_date=args.min_date)
+    elif urls := addresses(args):
+        results = archive_all(urls, min_date=args.min_date)
     else:
-        raise UnusableInput("give addresses or --delivery FILE")
+        raise UnusableInput("give addresses, --urls-file FILE or --delivery FILE")
+    return show(results)
+
+
+def run_fetch(args: argparse.Namespace) -> int:
+    """Each page read as the desk reads it (`sourcecheck.read_source`: retries, then web.archive.org when the site
+    refuses), its text saved as `<out>/<n>.txt`; prints one entry per address. Exit 0 even when some are unread: the
+    entries say which, and why."""
+    urls = addresses(args)
+    if not urls:
+        raise UnusableInput("give addresses or --urls-file FILE")
+    args.out.mkdir(parents=True, exist_ok=True)
+    results = []
+    for number, url in enumerate(urls, start=1):
+        page, archived = read_source(url, source_fetcher, sourcecheck_wait)
+        entry: dict[str, Any] = {"url": url, "final_url": page.final_url, "status": page.status,
+                                 "problem": page.problem, "via_archive": archived, "published": page.published}
+        if page.problem is None and page.text:
+            target = args.out / f"{number}.txt"
+            target.write_text(f"{url}\n\n{page.text}\n", encoding="utf-8")
+            entry |= {"file": str(target), "chars": len(page.text)}
+        results.append(entry)
     return show(results)
 
 

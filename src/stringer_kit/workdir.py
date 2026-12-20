@@ -148,7 +148,7 @@ def commands_to_approve(workdir: Path, token_file: Path, kit: str | None = None)
 
     Tools approve a command by its prefix: in Antigravity, "Always allow" on `<kit> <subcommand> --help` run outside
     the sandbox also covers that subcommand with real arguments later (Vera Margin, 2026-12-19). So the commands that
-    act (deliver, decline, archive, check) are approved through `--help`; inbox and the poll script are harmless as
+    act (deliver, decline, archive, fetch, check) are approved through `--help`; inbox and the poll script are harmless as
     they are (the script accepts only assignments, as it will at night)."""
     workdir = workdir.expanduser().resolve()
     kit = kit or kit_command()
@@ -156,7 +156,7 @@ def commands_to_approve(workdir: Path, token_file: Path, kit: str | None = None)
     return [
         str(workdir / "poll-cron.sh"),
         f"{kit} inbox {token}",
-        *(f"{kit} {name} --help" for name in ("poll", "watch", "new-delivery", "check", "archive", "deliver", "decline")),
+        *(f"{kit} {name} --help" for name in ("poll", "watch", "new-delivery", "fetch", "check", "archive", "deliver", "decline")),
     ]
 
 

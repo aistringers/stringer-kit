@@ -135,3 +135,34 @@ def test_a_missing_excerpt_shows_the_closest_passage(tmp_path, capsys, monkeypat
 
 def test_closest_passage_stays_quiet_when_nothing_is_alike():
     assert cli.closest_passage("twenty percent faster than before", ["Weather is fine today in Rome."]) is None
+
+
+# --- fetch and --urls-file (2026-12-20, asked by a stringer: no python3 scripts, no URLs on the command line) -------
+
+def test_fetch_saves_the_text_of_each_page_read_as_the_desk_reads_it(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "source_fetcher", pages({SOURCE_A: "The text of page A.", SOURCE_B: 404}))
+    urls = tmp_path / "urls.txt"
+    urls.write_text(f"# sources\n{SOURCE_A}\n\n{SOURCE_B}\n{SOURCE_A}\n", encoding="utf-8")
+    out = tmp_path / "pages"
+    assert main(["fetch", "--urls-file", str(urls), "--out", str(out)]) == OK
+    entries = json.loads(capsys.readouterr().out)
+    assert [e["url"] for e in entries] == [SOURCE_A, SOURCE_B]
+    assert entries[0]["problem"] is None and entries[0]["file"] == str(out / "1.txt")
+    assert (out / "1.txt").read_text(encoding="utf-8") == f"{SOURCE_A}\n\nThe text of page A.\n"
+    assert entries[1]["problem"] == "http-error" and "file" not in entries[1]
+
+
+def test_urls_file_refuses_what_is_not_a_web_address(tmp_path):
+    urls = tmp_path / "urls.txt"
+    urls.write_text("file:///etc/passwd\n", encoding="utf-8")
+    assert main(["fetch", "--urls-file", str(urls)]) == cli.UNUSABLE
+    assert main(["archive", "--urls-file", str(urls)]) == cli.UNUSABLE
+
+
+def test_archive_takes_the_addresses_from_a_file(tmp_path, monkeypatch, capsys):
+    seen = {}
+    monkeypatch.setattr(cli, "archive_all", lambda urls, min_date=None: seen.setdefault("urls", urls) and {})
+    urls = tmp_path / "urls.txt"
+    urls.write_text(f"{SOURCE_A}?a=1&b=2\n", encoding="utf-8")
+    assert main(["archive", "--urls-file", str(urls)]) == OK
+    assert seen["urls"] == [f"{SOURCE_A}?a=1&b=2"]

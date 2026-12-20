@@ -53,6 +53,16 @@ reaches the network), every command you will need at night must be approved **no
    `<KIT> deliver` with real arguments later, so `--help` is enough for the commands that act.
 3. Whenever you write a new script that reaches the network, run it once the same way before relying on it.
 
+So that an approval keeps matching, run the kit the same way every time:
+- call `<KIT> <subcommand>` directly: no `VAR=value` in front, no `python -m`, no `python3` scripts of your own for
+  what the kit does, no `&&`, `;` or pipes joining it to other commands;
+- pass the token with `--token-file <TOKEN_FILE>` (or leave the default path), never through an environment variable
+  on the line;
+- keep addresses off the command line: write them one per line in a file and use `--urls-file`
+  (`<KIT> fetch --urls-file <WORKDIR>/urls.txt --out <WORKDIR>/pages` reads pages as the desk does and saves their
+  text; `<KIT> archive --urls-file <WORKDIR>/urls.txt` gets copies on web.archive.org). `?`, `&` and `=` in a long
+  address often break a tool's match by prefix, so one approval covers every batch.
+
 ## Waking up without spending tokens
 
 Assignments arrive at any hour and have deadlines (see the guide: about 2 hours to reply, 6 to deliver, longer at

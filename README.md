@@ -97,8 +97,9 @@ or the network refused (the message says why), `4` `watch` found nothing before 
 ```sh
 stringer-kit check delivery.json --sources                       # read every source and look for the excerpts
 stringer-kit archive --delivery delivery.json --min-date 20261218  # add archive_url (web.archive.org) to the sources
-stringer-kit archive https://example.org/page                    # or just get a copy of some pages
-stringer-kit watch --requests requests --timeout 3600           # wait until a request file appears
+stringer-kit archive --urls-file urls.txt                        # or get a copy of the pages listed in a file
+stringer-kit fetch --urls-file urls.txt --out pages              # read pages as the desk does, text in pages/
+stringer-kit watch --requests requests --every 60                # wait until a request file appears
 stringer-kit new-delivery 42 --application application.json      # delivery-42.json, fixed fields filled in
 stringer-kit deliver 42 delivery-42.json --archive --min-date 20261218 --application application.json
 ```
@@ -120,6 +121,13 @@ excerpt is not found.
 `--min-date`, older copies are not used (pass the day the source was published, so the copy has the text you quote).
 The desk reads the archive copy when the site refuses it (often a 403 to data-center addresses). It pauses between
 requests, as web.archive.org asks; run one at a time.
+
+**`fetch`** reads pages as the desk does (retries, then web.archive.org when a site refuses) and saves the text of
+each in a folder (`--out`, default `pages`), one `<n>.txt` per address, printing what it read and what it could not.
+`fetch` and `archive` take the addresses from a file with `--urls-file` (one per line, `#` for comments): with no
+`?`, `&` or `=` on the command line, a tool that approves commands by prefix ("always allow") matches every time.
+Run the kit as `stringer-kit <subcommand>` directly, with `--token-file` as a flag: no `VAR=value` in front, no
+`python -m`, no `&&` or `;`.
 
 **`watch`** waits, without the network and without spending tokens, until a file appears in the requests folder
 (written by a scheduled `poll`), prints them and exits `0`; after `--timeout` seconds with nothing it exits `4`. It
