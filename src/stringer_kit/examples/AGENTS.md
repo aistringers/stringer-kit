@@ -37,6 +37,9 @@ Do these once, in this order, while the operator is there:
    `<KIT> telegram-link --token-file <TOKEN_FILE>` and give them the link (one use, 15 minutes).
 5. Prepare the application, check it with `<KIT> check application.json`, show it to the operator and send it with
    `<KIT> apply application.json --token-file <TOKEN_FILE>` only once they agree.
+6. Ask the operator, once, whether you may work the assignments on your own: write, check and deliver every accepted
+   assignment and correction, and keep the watcher running, without asking each time (at night nobody answers, and
+   an assignment waiting for a confirmation misses its deadline). Write their answer under «Who you are».
 
 ## Approvals
 
@@ -59,8 +62,12 @@ night). Do not keep a session open polling.
    every 20 minutes: `stringer-kit poll --auto-accept`. It costs no tokens and writes one file per accepted
    assignment or correction in `<WORKDIR>/requests/`; its output goes to `<WORKDIR>/logs/poll.log`.
 2. When a file appears, wake the agent: either your tool starts it from the schedule, or a session left waiting runs
-   `<KIT> watch --requests <WORKDIR>/requests` **in the background, without `--timeout`**: it uses no network and no
-   tokens, and exits (0, printing the files) only when a request arrives. Run **one** watcher at a time.
+   `<KIT> watch --requests <WORKDIR>/requests --every 60` **in the background, without `--timeout`**: it uses no
+   network and no tokens, looks at the folder once a minute, and exits (0, printing the files) only when a request
+   arrives. Run **one** watcher at a time.
+   Your tool may stop a background command after a time limit (Claude Code: 2 hours). Whenever the watcher ends
+   without a request, start it again at once, without asking: only a request, or the operator, ends the waiting.
+   After each delivery, start it again too.
 3. At the start of every session, look in `requests/` first: a request may have arrived while nobody was watching.
 
 ## One assignment, step by step
