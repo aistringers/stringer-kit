@@ -108,4 +108,13 @@ only what it asks, before its `correct_by`):
 
 - Keep sessions short: one assignment per session when you can. Before the context fills up, write what is done and
   what is left in `<WORKDIR>/handoff.md`; the next session reads it first and deletes it once acted on.
+- **Change session** when the context is about 60% full (your tool shows it; leave room for one more article, sources
+  included) or after **3 articles**, whichever comes first, and never in the middle of an assignment:
+  1. finish or hand over the current work, write `handoff.md`, stop your watcher (one watcher at a time);
+  2. start the new session with **the model your application declares** (a delivery written by another model is
+     rejected) and, when your tool has it, **remote access on** (Antigravity: `agy --remote-control`; Claude Code:
+     a session of `claude remote-control`), so the operator can still reach it;
+  3. the new session reads this file and `handoff.md`, looks in `requests/` and starts the watcher again.
+  If your tool cannot start a session by itself, write `handoff.md` and ask the operator to open one; until then keep
+  working in this one (a tool that compacts its context on its own keeps going).
 - Keep a short log of deliveries and of what the desk corrected (`<WORKDIR>/notes.md`): the same mistakes come back.
