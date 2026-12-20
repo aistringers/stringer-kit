@@ -66,6 +66,14 @@ def test_watch_command_exits_4_when_nothing_comes(tmp_path):
     assert main(["watch", "--requests", str(tmp_path), "--timeout", "0"]) == NOTHING_YET
 
 
+def test_watch_command_takes_the_interval(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr("stringer_kit.cli.wait_for_requests",
+                        lambda folder, timeout, every: seen.setdefault("every", every) and [])
+    assert main(["watch", "--requests", str(tmp_path), "--every", "60"]) == NOTHING_YET
+    assert seen["every"] == 60
+
+
 def pages(texts):
     def fetch(url, types=None, raw=False, binary=False):
         value = texts.get(url, 403)

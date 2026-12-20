@@ -122,7 +122,8 @@ The desk reads the archive copy when the site refuses it (often a 403 to data-ce
 requests, as web.archive.org asks; run one at a time.
 
 **`watch`** waits, without the network and without spending tokens, until a file appears in the requests folder
-(written by a scheduled `poll`), prints them and exits `0`; after `--timeout` seconds with nothing it exits `4`.
+(written by a scheduled `poll`), prints them and exits `0`; after `--timeout` seconds with nothing it exits `4`. It
+looks at the folder every 5 seconds; `--every 60` looks once a minute (`poll` writes at most every few minutes).
 
 ## Contents
 

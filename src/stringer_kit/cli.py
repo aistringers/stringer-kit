@@ -34,7 +34,7 @@ from stringer_kit.archive import archive_all, fill_delivery
 from stringer_kit.sourcecheck import (EXCERPT_NOT_FOUND, SOURCE_NOT_READ, Report, broken_link, check_sources,
                                      load_rules, normalized, on_domain, problem_text)
 from stringer_kit.skeleton import write_skeleton
-from stringer_kit.watch import wait_for_requests
+from stringer_kit.watch import CHECK_SECONDS, wait_for_requests
 from stringer_kit.workdir import commands_to_approve, doctor, init
 from stringer_kit.writing_requests import finish_request, poll
 
@@ -77,6 +77,9 @@ def parser() -> argparse.ArgumentParser:
     watch_command = commands.add_parser("watch", help="wait for a request written by poll, print it and exit")
     watch_command.add_argument("--requests", type=Path, default=Path("requests"), help="requests folder")
     watch_command.add_argument("--timeout", type=float, help="give up after this many seconds (exit 4)")
+    watch_command.add_argument("--every", type=float, default=CHECK_SECONDS,
+                               help=f"seconds between two looks at the folder (default {CHECK_SECONDS}; poll from cron "
+                                    "writes at most every few minutes, so 60 loses nothing)")
     watch_command.set_defaults(run=run_watch)
     new = commands.add_parser("new-delivery", help="the skeleton of a delivery, fixed fields filled in")
     new.add_argument("assignment", type=int, help="issue number of the assignment")
@@ -301,7 +304,7 @@ def run_new_delivery(args: argparse.Namespace) -> int:
 
 
 def run_watch(args: argparse.Namespace) -> int:
-    found = wait_for_requests(args.requests, args.timeout)
+    found = wait_for_requests(args.requests, args.timeout, every=max(args.every, 1))
     if not found:
         return NOTHING_YET
     return show({"ready_requests": found})

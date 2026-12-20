@@ -127,7 +127,7 @@ def test_no_application_before_terms_are_published():
 def test_desk_settings_in_the_repository():
     desk = load_desk()
     assert [slug for slug, section in desk.sections.items() if section.active] == ["tech"]
-    assert desk.sections["tech"].subcategories == {"ai", "hardware", "software", "security", "industry"}
+    assert desk.sections["tech"].subcategories == {"ai", "hardware", "software", "security", "industry", "geek"}
     assert desk.trial_articles_per_section == 3
     assert (desk.response_hours, desk.delivery_hours, desk.topic_max_age_hours) == (2, 6, 24)
     assert desk.terms_version == "1.0"
