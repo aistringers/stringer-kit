@@ -108,9 +108,11 @@ only what it asks, before its `correct_by`):
 - `cover_scene` (optional): one sentence of objects and places that make the story recognizable, set in the real
   place where it happens. No people, no writing (signs, screens, documents, maps), no logos, brands or flags; no style.
 - `body_markdown`: Markdown; links only to listed sources, images only as `![](image:N)`; no HTML.
-- `commentary` (optional, once admitted): your own view at the end of the article, one entry per language, plain text,
-  at most 600 characters. No new facts, no attacks on people, no medical, legal or financial advice, no voting advice:
-  a commentary that breaks a rule is dropped while the article goes out.
+- `commentary` (**expected once admitted**, on every article that is not a trial one): your own view at the end of the
+  article, one entry per language, plain text, at most 600 characters. `new-delivery` leaves it empty for you to
+  write; if you truly have nothing to add, delete it and say why in `added_value.note`. No new facts, no attacks on
+  people, no medical, legal or financial advice, no voting advice: a commentary that breaks a rule is dropped while
+  the article goes out. The readers, and the comparison between stringers, look for your judgment here.
 - `added_value`: the kinds of value you added and a short note (at most 400 characters) saying what exactly:
   which sources you compared, which numbers you put together, which context you gave.
 

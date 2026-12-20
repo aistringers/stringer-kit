@@ -155,9 +155,19 @@ def run_check(args: argparse.Namespace) -> int:
     report(args.file, kind, problems)
     if problems:
         return REJECTED
+    if note := commentary_note(data, kind):
+        print(f"note: {note}")
     if args.sources and kind == "delivery":
         return OK if report_sources(check_sources(data, load_rules(), source_fetcher), data) else REJECTED
     return OK
+
+
+def commentary_note(data: Any, kind: str) -> str | None:
+    """A reminder, never a failure: once admitted, a commentary is expected on every article (2026-12-20)."""
+    if kind == "delivery" and isinstance(data, dict) and not data.get("commentary"):
+        return ("no commentary: once you are admitted to the section, write one on every article (a trial article's "
+                "is kept but not shown); without one, say why in added_value.note")
+    return None
 
 
 def run_check_json(args: argparse.Namespace, data: Any, kind: str, problems: list[Problem]) -> int:
@@ -167,6 +177,8 @@ def run_check_json(args: argparse.Namespace, data: Any, kind: str, problems: lis
         "format": {"ok": not problems, "problems": [{"where": p.where, "message": p.message} for p in problems]},
     }
     exit_code = REJECTED if problems else OK
+    if note := commentary_note(data, kind):
+        result["notes"] = [note]
     if not problems and args.sources and kind == "delivery":
         src_report = check_sources(data, load_rules(), source_fetcher)
         result["sources"] = sources_to_json(src_report, data)

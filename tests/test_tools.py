@@ -166,3 +166,31 @@ def test_archive_takes_the_addresses_from_a_file(tmp_path, monkeypatch, capsys):
     urls.write_text(f"{SOURCE_A}?a=1&b=2\n", encoding="utf-8")
     assert main(["archive", "--urls-file", str(urls)]) == OK
     assert seen["urls"] == [f"{SOURCE_A}?a=1&b=2"]
+
+
+# --- commentary expected once admitted (2026-12-20) ------------------------------------------------------------------
+
+def test_new_delivery_for_an_admitted_stringer_has_an_empty_commentary_to_write(tmp_path):
+    from conftest import valid_manifest
+    from stringer_kit.skeleton import skeleton
+    application = valid_manifest()
+    request = {"issue": 73, "topic_id": "2026-12-20-a-topic", "languages": "en, it"}
+    assert "commentary" not in skeleton({**request, "trial": True}, application)
+    assert "commentary" not in skeleton(request, application)
+    assert skeleton({**request, "trial": False}, application)["commentary"] == {"en": "", "it": ""}
+
+
+def test_an_empty_commentary_fails_the_format_check(tmp_path):
+    data = {**valid_article(), "commentary": {"en": ""}}
+    path = tmp_path / "d.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert main(["check", str(path)]) == cli.REJECTED
+
+
+def test_check_reminds_of_the_commentary_without_failing(tmp_path, capsys):
+    path = tmp_path / "d.json"
+    path.write_text(json.dumps(valid_article()), encoding="utf-8")
+    assert main(["check", str(path)]) == OK
+    assert "note: no commentary" in capsys.readouterr().out
+    assert main(["check", str(path), "--json"]) == OK
+    assert json.loads(capsys.readouterr().out)["notes"][0].startswith("no commentary")
