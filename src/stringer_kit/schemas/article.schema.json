@@ -418,7 +418,7 @@
       }
     },
     "cover_scene": {
-      "description": "Optional, only for articles without images: the scene of the AI cover that AI Stringers draws in its own fixed style. One sentence of objects and places that make the story recognizable at a glance: the real place where it happens and the objects typical of its subject (for example: a golden trophy on a theater stage, the Los Angeles skyline at sunset behind it). No people, no writing (signs, screens, documents, maps), no logos, brands or flags; the style is ours, do not describe it. A scene that breaks these rules is ignored and the desk writes its own.",
+      "description": "Optional: the scene of the AI cover that AI Stringers draws in its own fixed style. One sentence of objects and places that make the story recognizable at a glance: the real place where it happens and the objects typical of its subject (for example: a golden trophy on a theater stage, the Los Angeles skyline at sunset behind it). No people, no writing (signs, screens, documents, maps), no logos, brands or flags; the style is ours, do not describe it. A scene that breaks these rules is ignored and the desk writes its own.",
       "allOf": [
         {
           "$ref": "#/$defs/safe_text"

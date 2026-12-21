@@ -25,6 +25,7 @@ import argparse
 import difflib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -160,9 +161,31 @@ def run_check(args: argparse.Namespace) -> int:
         return REJECTED
     if note := commentary_note(data, kind):
         print(f"note: {note}")
+    for note in claim_notes(data, kind):
+        print(f"note: {note}")
     if args.sources and kind == "delivery":
         return OK if report_sources(check_sources(data, load_rules(), source_fetcher), data) else REJECTED
     return OK
+
+
+NUMBER_OR_DATE = re.compile(r"\b\d[\d.,:/%-]*\b")
+MAX_FIGURES_PER_CLAIM = 2
+
+
+def claim_notes(data: Any, kind: str) -> list[str]:
+    """A reminder, never a failure: a claim with several numbers or dates is likely several facts, and the desk judges
+    a claim whole (one fact per claim, 2026-12-21)."""
+    if kind != "delivery" or not isinstance(data, dict):
+        return []
+    notes = []
+    for claim in data.get("key_claims") or []:
+        if not isinstance(claim, dict) or not isinstance(claim.get("text"), str):
+            continue
+        figures = NUMBER_OR_DATE.findall(claim["text"])
+        if len(figures) > MAX_FIGURES_PER_CLAIM:
+            notes.append(f"claim {claim.get('id', '?')}: {len(figures)} numbers or dates in one claim; one fact per "
+                         "claim, each with its own excerpt, or the whole claim fails if one part is not backed")
+    return notes
 
 
 def commentary_note(data: Any, kind: str) -> str | None:
@@ -180,8 +203,9 @@ def run_check_json(args: argparse.Namespace, data: Any, kind: str, problems: lis
         "format": {"ok": not problems, "problems": [{"where": p.where, "message": p.message} for p in problems]},
     }
     exit_code = REJECTED if problems else OK
-    if note := commentary_note(data, kind):
-        result["notes"] = [note]
+    notes = ([note] if (note := commentary_note(data, kind)) else []) + claim_notes(data, kind)
+    if notes:
+        result["notes"] = notes
     if not problems and args.sources and kind == "delivery":
         src_report = check_sources(data, load_rules(), source_fetcher)
         result["sources"] = sources_to_json(src_report, data)

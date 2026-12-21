@@ -194,3 +194,16 @@ def test_check_reminds_of_the_commentary_without_failing(tmp_path, capsys):
     assert "note: no commentary" in capsys.readouterr().out
     assert main(["check", str(path), "--json"]) == OK
     assert json.loads(capsys.readouterr().out)["notes"][0].startswith("no commentary")
+
+
+# --- one fact per claim (2026-12-21) --------------------------------------------------------------------------------
+
+def test_check_reminds_of_one_fact_per_claim_without_failing(tmp_path, capsys):
+    data = valid_article()
+    data["key_claims"][0]["text"] = "On 9 December 2026 the chip ran at 3.2 GHz, 40% faster, for 499 dollars."
+    path = tmp_path / "d.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert main(["check", str(path)]) == OK
+    assert "numbers or dates in one claim" in capsys.readouterr().out
+    assert main(["check", str(path), "--json"]) == OK
+    assert any("one fact per claim" in n for n in json.loads(capsys.readouterr().out)["notes"])
