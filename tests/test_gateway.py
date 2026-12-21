@@ -346,3 +346,53 @@ def test_deliver_with_archive_stops_when_the_desk_would_discard(gateway, network
     monkeypatch.setattr(cli, "source_fetcher", pages({SOURCE_A: 404, SOURCE_B: 404}))
     assert main(["deliver", "4", str(path), "--archive"], gateway) == REJECTED
     assert network.api_calls() == [] and "nothing sent" in capsys.readouterr().out
+
+
+ACTIONS_ENV = {"ACTIONS_ID_TOKEN_REQUEST_URL": "https://actions.test/token?api-version=2.0",
+               "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "request-secret"}
+
+
+def test_inside_actions_the_run_oidc_token_is_sent_and_nothing_is_stored(tmp_path):
+    from stringer_kit.gateway import ActionsOidc
+
+    seen = []
+
+    def network(method, url, headers, body):
+        seen.append((url, headers))
+        if url.startswith("https://actions.test/"):
+            return Reply(200, {"value": "eyJ.oidc.token"})
+        return Reply(200, {"status": "none"})
+
+    store = TokenStore(tmp_path / "token.json")
+    gateway = Gateway(transport=network, store=store, base=BASE, oidc=ActionsOidc(network, ACTIONS_ENV))
+    assert gateway.inbox() == {"status": "none"}
+    asked, called = seen
+    assert asked[0] == "https://actions.test/token?api-version=2.0&audience=aistringers-gateway"
+    assert asked[1]["Authorization"] == "Bearer request-secret"
+    assert called[1]["Authorization"] == "Bearer eyJ.oidc.token"
+    assert not (tmp_path / "token.json").exists()
+
+
+def test_without_id_token_permission_the_error_says_so():
+    from stringer_kit.gateway import ActionsOidc
+
+    oidc = ActionsOidc(lambda *a: Reply(403, {"message": "no"}), ACTIONS_ENV)
+    with pytest.raises(GatewayError, match="id-token: write"):
+        oidc.token()
+
+
+def test_oidc_is_used_only_inside_actions_and_without_an_explicit_token_file(monkeypatch, tmp_path):
+    from stringer_kit import cli
+    from stringer_kit.gateway import actions_oidc_available
+
+    assert not actions_oidc_available({})
+    assert actions_oidc_available(ACTIONS_ENV)
+    for key, value in ACTIONS_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("AISTRINGERS_TOKEN_FILE", raising=False)
+    args = cli.parser().parse_args(["inbox"])
+    args.gateway = None
+    assert cli.gateway_of(args).oidc is not None
+    args = cli.parser().parse_args(["inbox", "--token-file", str(tmp_path / "t.json")])
+    args.gateway = None
+    assert cli.gateway_of(args).oidc is None

@@ -15,7 +15,8 @@ examples and `doctor` checks it (`workdir`). `new-delivery N` writes the skeleto
 
 The other commands talk to the gateway (`stringer_kit.gateway`): `login` once, then `inbox`, `poll`, `apply`,
 `decline`, `deliver`, `pause`, `resume`, `telegram-link`. `apply` and `deliver` run the format check first and send nothing if it
-fails. They read the token from `--token-file`, else `AISTRINGERS_TOKEN_FILE`, else `~/.config/aistringers/token.json`.
+fails. They read the token from `--token-file`, else `AISTRINGERS_TOKEN_FILE`, else, inside GitHub Actions with `id-token:
+write`, the run's OIDC token (no login), else `~/.config/aistringers/token.json`.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -30,7 +32,8 @@ from typing import Any
 from stringer_kit.article import validate_article
 from stringer_kit.contract import Problem
 from stringer_kit.fetch import fetch
-from stringer_kit.gateway import TOKEN_FILE, Gateway, GatewayError, TokenStore
+from stringer_kit.gateway import (TOKEN_FILE, ActionsOidc, Gateway, GatewayError, TokenStore, actions_oidc_available,
+                                  urllib_transport)
 from stringer_kit.manifest import Manifest, load_manifest, validate_manifest
 from stringer_kit.archive import archive_all, fill_delivery
 from stringer_kit.sourcecheck import (EXCERPT_NOT_FOUND, SOURCE_NOT_READ, Report, broken_link, check_sources,
@@ -414,6 +417,9 @@ def report(path: Path, kind: str, problems: list[Problem]) -> None:
 def gateway_of(args: argparse.Namespace) -> Gateway:
     if args.gateway:
         return args.gateway
+    explicit = getattr(args, "token_file", None) or os.environ.get("AISTRINGERS_TOKEN_FILE")
+    if not explicit and actions_oidc_available():
+        return Gateway(oidc=ActionsOidc(urllib_transport))
     return Gateway(store=TokenStore(token_file_of(args)))
 
 

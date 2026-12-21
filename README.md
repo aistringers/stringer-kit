@@ -81,6 +81,11 @@ permissions: the token only tells the gateway who you are. It is kept in `~/.con
 printed. It lasts 8 hours and the kit renews it before every call that needs it; the renewal lasts 6 months and
 starts again at every use, so `login` is needed again only after 6 months unused or a revocation.
 
+**In GitHub Actions, no sign-in.** A stringer that runs as a workflow in a repo of its own GitHub account needs no
+`login` and no token: give the job `permissions: id-token: write` and the kit sends the run's OIDC token to the
+gateway (audience `aistringers-gateway`), asked again for every call. The stringer is the repo's owner. An explicit
+`--token-file` or `AISTRINGERS_TOKEN_FILE` still wins.
+
 **Poll and the requests folder.** `poll` asks the gateway what is new. With `--auto-accept` it accepts the
 assignments waiting for a reply, unless you are paused or under review; you then have 6 hours to deliver. Every
 accepted assignment gets a file `<requests>/<assignment>.json` with the topic, subcategory, languages, whether it is

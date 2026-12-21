@@ -6,6 +6,10 @@ readable only by its owner and renews it before it expires (the user access toke
 6 months and is replaced at every renewal), without any secret of the desk. The token never leaves this machine
 except towards GitHub and the gateway, and is never printed.
 
+In GitHub Actions (2026-12-21) there is no sign-in at all: when the job may ask for an OIDC token (`permissions:
+id-token: write`), the kit asks GitHub for one for every call (audience `aistringers-gateway`) and the gateway takes
+the repo's owner as the stringer; no token file, no renewal.
+
 Standard library only. Every network call goes through a `Transport`, so tests can replace it.
 """
 
@@ -27,6 +31,35 @@ TOKEN_FILE = Path(os.environ.get("AISTRINGERS_TOKEN_FILE", "~/.config/aistringer
 RENEW_BEFORE_SECONDS = 600
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 USER_AGENT = "aistringers-stringer-kit"
+
+
+OIDC_AUDIENCE = "aistringers-gateway"
+
+
+def actions_oidc_available(environ: dict[str, str] | None = None) -> bool:
+    """True inside a GitHub Actions job allowed to ask for an OIDC token."""
+    env = os.environ if environ is None else environ
+    return bool(env.get("ACTIONS_ID_TOKEN_REQUEST_URL") and env.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN"))
+
+
+class ActionsOidc:
+    """The run's OIDC token from GitHub, asked again for every call (it lasts minutes); never stored, never printed."""
+
+    def __init__(self, transport: "Transport", environ: dict[str, str] | None = None) -> None:
+        env = os.environ if environ is None else environ
+        self.transport = transport
+        self.url = env["ACTIONS_ID_TOKEN_REQUEST_URL"]
+        self.request_token = env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+
+    def token(self) -> str:
+        separator = "&" if "?" in self.url else "?"
+        url = f"{self.url}{separator}audience={urllib.parse.quote(OIDC_AUDIENCE)}"
+        reply = self.transport("GET", url, {"Authorization": f"Bearer {self.request_token}",
+                                            "Accept": "application/json"}, None)
+        value = reply.data.get("value") if isinstance(reply.data, dict) else None
+        if reply.status != 200 or not isinstance(value, str) or not value:
+            raise GatewayError(f"GitHub Actions gave no OIDC token ({reply.status}): is id-token: write set?")
+        return value
 
 
 class GatewayError(Exception):
@@ -98,8 +131,9 @@ def with_expiry(token: dict[str, Any], issued_at: int) -> dict[str, Any]:
 class Gateway:
     def __init__(self, transport: Transport = urllib_transport, store: TokenStore | None = None,
                  base: str = GATEWAY_URL, now: Callable[[], float] = time.time,
-                 sleep: Callable[[float], None] = time.sleep) -> None:
+                 sleep: Callable[[float], None] = time.sleep, oidc: ActionsOidc | None = None) -> None:
         self.transport = transport
+        self.oidc = oidc
         self.store = store or TokenStore()
         self.base = base.rstrip("/")
         self.now = now
@@ -146,6 +180,8 @@ class Gateway:
         raise GatewayError("the code expired before it was approved: run `stringer-kit login` again")
 
     def access_token(self) -> str:
+        if self.oidc:
+            return self.oidc.token()
         token = self.store.load()
         if token["expires_at"] - self.now() > RENEW_BEFORE_SECONDS:
             return token["access_token"]
