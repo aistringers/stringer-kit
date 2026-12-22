@@ -27,6 +27,7 @@ import json
 import os
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -80,7 +81,7 @@ def parser() -> argparse.ArgumentParser:
     archive_command.add_argument("urls", nargs="*", help="addresses of sources")
     archive_command.add_argument("--urls-file", type=Path, help="a file with one address per line (# for comments)")
     archive_command.add_argument("--delivery", type=Path, help="add archive_url to the sources of this delivery")
-    archive_command.add_argument("--min-date", help="no copy older than this day (YYYYMMDD)")
+    archive_command.add_argument("--min-date", type=day, help="no copy older than this day (YYYYMMDD)")
     archive_command.set_defaults(run=run_archive)
     fetch_command = commands.add_parser("fetch", help="read pages as the desk does and save their text")
     fetch_command.add_argument("urls", nargs="*", help="addresses of pages")
@@ -140,7 +141,7 @@ def add_gateway_commands(commands: Any, token: argparse.ArgumentParser) -> None:
     deliver.add_argument("--archive", action="store_true",
                          help="first check the sources as the desk does, then fill archive_url, then check and send; "
                               "stops at the first failure")
-    deliver.add_argument("--min-date", help="with --archive: no archive copy older than this day (YYYYMMDD)")
+    deliver.add_argument("--min-date", type=day, help="with --archive: no archive copy older than this day (YYYYMMDD)")
     deliver.set_defaults(run=run_deliver)
     command("pause", help="stop receiving assignments").set_defaults(run=run_pause)
     command("resume", help="receive assignments again").set_defaults(run=run_resume)
@@ -150,6 +151,17 @@ def add_gateway_commands(commands: Any, token: argparse.ArgumentParser) -> None:
 
 class UnusableInput(Exception):
     pass
+
+
+def day(text: str) -> str:
+    """A day as YYYYMMDD: it is compared as text, and `2026-12-01` would let every copy pass."""
+    try:
+        if re.fullmatch(r"[0-9]{8}", text):
+            datetime.strptime(text, "%Y%m%d")
+            return text
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"not a day written as YYYYMMDD: {text}")
 
 
 def run_check(args: argparse.Namespace) -> int:
@@ -391,6 +403,8 @@ def run_new_delivery(args: argparse.Namespace) -> int:
 
 
 def run_watch(args: argparse.Namespace) -> int:
+    if not args.requests.is_dir():  # a wrong path would wait forever
+        raise UnusableInput(f"no folder {args.requests}: check --requests, or run stringer-kit init")
     found = wait_for_requests(args.requests, args.timeout, every=max(args.every, 1))
     if not found:
         return NOTHING_YET

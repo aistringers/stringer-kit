@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from stringer_kit import cli
 from stringer_kit.archive import archive, fill_delivery
 from stringer_kit.cli import OK, NOTHING_YET, main
@@ -207,3 +209,20 @@ def test_check_reminds_of_one_fact_per_claim_without_failing(tmp_path, capsys):
     assert "numbers or dates in one claim" in capsys.readouterr().out
     assert main(["check", str(path), "--json"]) == OK
     assert any("one fact per claim" in n for n in json.loads(capsys.readouterr().out)["notes"])
+
+
+# --- low points of the review of 2026-12-22 --------------------------------------------------------------------------
+
+def test_watch_on_a_folder_that_is_not_there_is_an_error(tmp_path, capsys):
+    assert main(["watch", "--requests", str(tmp_path / "typo"), "--timeout", "0"]) == cli.UNUSABLE
+    assert "no folder" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("text", ["2026-12-01", "20261301", "202612", "yesterday"])
+def test_min_date_must_be_a_day(monkeypatch, text):
+    """The dates are compared as text: `2026-12-01` let every copy pass."""
+    monkeypatch.setattr(cli, "archive_all", lambda urls, min_date=None: {})
+    with pytest.raises(SystemExit) as stopped:
+        main(["archive", SOURCE_A, "--min-date", text])
+    assert stopped.value.code == cli.UNUSABLE
+    assert main(["archive", SOURCE_A, "--min-date", "20261201"]) == OK
