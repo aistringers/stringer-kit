@@ -35,7 +35,12 @@ of the program that calls it (2026-12-22)."""
 def cap_memory() -> None:
     import resource  # noqa: PLC0415 - Unix only: on Windows the kit runs without this cap (review 2026-12-22, block 5)
 
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
+    try:
+        resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
+    except (ValueError, OSError):
+        # macOS refuses this limit: there the kit reads without it, as on Windows. On Linux no cap, no child.
+        if sys.platform == "linux":
+            raise
 
 
 PR_SET_NO_NEW_PRIVS = 38
@@ -61,7 +66,7 @@ def pdf_text(body: bytes) -> str | None:
         done = subprocess.run([sys.executable, "-I", "-m", __name__], input=body, capture_output=True,
                               timeout=TIMEOUT_SECONDS, preexec_fn=confine if os.name == "posix" else None,
                               check=False, env=CHILD_ENV)
-    except (subprocess.TimeoutExpired, OSError):
+    except (subprocess.SubprocessError, OSError):
         return None
     if done.returncode != 0:
         return None

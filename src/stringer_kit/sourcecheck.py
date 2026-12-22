@@ -20,6 +20,7 @@ Rules:
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 import unicodedata
@@ -28,7 +29,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from stringer_kit.fetch import Page, fetch
+from stringer_kit.fetch import READER_NOT_STARTED, Page, fetch
 
 SOURCES_PATH = Path(__file__).resolve().parent / "sources.json"
 SECOND_LEVEL = {"co", "com", "org", "net", "gov", "ac", "edu", "ne", "or", "go"}
@@ -100,8 +101,10 @@ def on_domain(url: str, domains: frozenset[str]) -> bool:
 
 def normalized(text: str) -> str:
     """Case, quotes, dashes and spaces made uniform. Spaces next to punctuation are dropped: text pulled out of HTML
-    often gets a space where an inline tag closes ("Game of the Year ." from `<a>Game of the Year</a>.`)."""
-    spaced = " ".join(unicodedata.normalize("NFKC", text).translate(QUOTES).casefold().split())
+    often gets a space where an inline tag closes ("Game of the Year ." from `<a>Game of the Year</a>.`). Invisible
+    characters (soft hyphens, zero-width spaces: category Cf) are dropped: hyphenated pages are full of them."""
+    seen = text if text.isascii() else "".join(c for c in text if unicodedata.category(c) != "Cf")
+    spaced = " ".join(unicodedata.normalize("NFKC", seen).translate(QUOTES).casefold().split())
     return SPACE_AFTER_BRACKET.sub("", SPACE_BEFORE_PUNCTUATION.sub("", spaced))
 
 
@@ -165,27 +168,36 @@ def as_read(page: Page) -> Page:
 
 
 def read_source(url: str, fetcher: Callable[..., Page], sleep: Callable[[float], None],
-                archive_url: str | None = None) -> tuple[Page, bool]:
+                archive_url: str | None = None, left: Callable[[], float] = lambda: math.inf) -> tuple[Page, bool]:
     """The page, tried up to three times when it did not answer us, then from web.archive.org when it still cannot be
     read and the link is not broken (the stringer's copy, the latest copy, a copy asked now); True when the text came
-    from the archive."""
+    from the archive. `left`: the seconds the delivery still has; no wait longer than them, and no new request once they
+    are over (one already sent ends within its own time limit)."""
     page = fetcher(url)
     for wait in RETRY_WAITS:
         if not worth_retrying(page):
             break
         after = page.retry_after
-        sleep(after if after is not None and after <= MAX_WAIT else wait)
+        seconds = after if after is not None and after <= MAX_WAIT else wait
+        if seconds >= left():
+            break
+        sleep(seconds)
         page = fetcher(url)
     page = as_read(page)
-    if page.problem is None or broken_link(page):
+    # With no HTML reader here a copy could not be read either.
+    if page.problem is None or broken_link(page) or page.problem == READER_NOT_STARTED:
         return page, False
     given = raw_copy(archive_url, url) if archive_url else None
     for address in ([given] if given else []) + [ARCHIVE_COPY.format(url=url)]:
+        if left() <= 0:
+            return page, False
         if (copy := read_copy(url, address, fetcher)) is not None:
             return copy, True
+    if left() <= 0:
+        return page, False
     saved = fetcher(SAVE.format(url=url))
     address = raw_copy(saved.final_url, url) if saved.problem is None else None
-    if address and (copy := read_copy(url, address, fetcher)) is not None:
+    if address and left() > 0 and (copy := read_copy(url, address, fetcher)) is not None:
         return copy, True
     return page, False
 
@@ -235,7 +247,8 @@ def check_sources(article: dict, rules: SourceRules, fetcher: Callable[..., Page
         if url not in report.pages and clock() >= ends:
             report.pages[url] = Page(url, url, 0, "", "", "unreachable")
         if url not in report.pages:
-            report.pages[url], archived = read_source(url, fetcher, sleep, source.get("archive_url"))
+            report.pages[url], archived = read_source(url, fetcher, sleep, source.get("archive_url"),
+                                                      lambda: ends - clock())
             if archived:
                 report.via_archive.add(url)
         page = report.pages[url]

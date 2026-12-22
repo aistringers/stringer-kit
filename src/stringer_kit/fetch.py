@@ -5,8 +5,8 @@ The URL comes from a delivery, so it is hostile until proven otherwise:
 - the host is resolved once and every address must be public (no loopback, private, link-local or metadata
   addresses of the runner); the connection goes to the checked address, so DNS cannot change between check and use;
 - redirects are followed by hand, at most 5, each one checked the same way;
-- size and time are capped; only HTML, plain text and PDF are read, and only their visible text is kept (PDF text
-  is extracted in a separate process with its own caps, `pdftext.py`).
+- size and time are capped; only HTML, plain text and PDF are read, and only their visible text is kept (HTML and PDF
+  are parsed in separate processes with their own caps, `html_text` here and `pdftext.py`).
 Nothing fetched is ever executed or followed as an instruction: it is text for the checks.
 
 On the test twin (2026-12-15) nothing comes from the network: the environment names a file of the twin's data
@@ -23,9 +23,12 @@ import base64
 import http.client
 import json
 import ipaddress
+import os
 import re
 import socket
 import ssl
+import subprocess
+import sys
 import threading
 import time
 import zlib
@@ -35,11 +38,20 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-from stringer_kit.pdftext import MAX_PDF_BYTES, pdf_text
+from stringer_kit.pdftext import CHILD_ENV, MAX_PDF_BYTES, confine, pdf_text
 
 MAX_REDIRECTS = 5
 MAX_BYTES = 5 * 1024 * 1024
 MAX_TEXT_CHARS = 200_000
+HTML_SECONDS = 20
+"""For the text of one HTML page, in its child process: some broken markup makes Python's HTMLParser take minutes on a
+few KB (CVE-2025-6069, tags never closed; review 2026-12-22, block 2)."""
+MAX_FRAGMENT_CHARS = 2_000
+READER_NOT_STARTED = "html-reader-not-started"
+"""The child that parses HTML did not start: a fault of this installation, the same for every page (e.g. a kit installed
+with `pip install --user`, which `python -I` leaves out)."""
+UNREADABLE_PAGE = 3
+"""Exit code of that child for a page it could not parse; Python itself ends with 1 when it cannot load the module."""
 TIMEOUT_SECONDS = 20
 """For each socket operation."""
 TOTAL_SECONDS = 30
@@ -89,7 +101,7 @@ class Page:
     decoded body as it is (for feeds and JSON, which are parsed, never shown)."""
     problem: str | None
     """None when the page was read; otherwise a fixed word: unreachable, unknown-host, not-public, redirects,
-    too-large, unreadable-format, http-error."""
+    too-large, unreadable-format, http-error, html-reader-not-started (our own fault, never the page's)."""
     body: bytes = field(default=b"", repr=False)
     """With `binary=True`, the bytes as they came (for images, which are checked and re-encoded, never shown)."""
     retry_after: int | None = None
@@ -105,6 +117,20 @@ class FetchRefused(Exception):
         self.problem = problem
 
 
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+EMBEDS_IPV4 = tuple(ipaddress.ip_network(net) for net in ("64:ff9b:1::/48", "::/96", "::ffff:0:0/96", "2002::/16"))
+
+
+def is_public(address: str) -> bool:
+    """Not only `is_global`: some IPv6 addresses carry an IPv4 one, and Python calls 64:ff9b::7f00:1 (loopback behind a
+    NAT64) global (review 2026-12-22, block 2). NAT64 counts as the address it carries, since networks with IPv6 alone
+    reach every IPv4 site that way; the other forms are refused."""
+    ip = ipaddress.ip_address(address.split("%")[0])
+    if ip.version == 6 and ip in NAT64:
+        ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return ip.is_global and not (ip.version == 6 and any(ip in net for net in EMBEDS_IPV4))
+
+
 def public_addresses(host: str, port: int) -> list[str]:
     """Every address of the host, all of them public, IPv4 first: many networks (runners too) have no IPv6."""
     try:
@@ -116,7 +142,7 @@ def public_addresses(host: str, port: int) -> list[str]:
     except UnicodeError as error:
         raise FetchRefused("unknown-host") from error
     addresses = {info[4][0] for info in infos}
-    if not addresses or not all(ipaddress.ip_address(address.split("%")[0]).is_global for address in addresses):
+    if not addresses or not all(is_public(address) for address in addresses):
         raise FetchRefused("not-public")
     return sorted(addresses, key=lambda address: (":" in address, address))
 
@@ -377,9 +403,10 @@ def page_from(url: str, final_url: str, response: http.client.HTTPResponse,
         return Page(url, final_url, response.status, content_type, decoded, None)
     if content_type == "text/plain":
         return Page(url, final_url, response.status, content_type, " ".join(decoded.split())[:MAX_TEXT_CHARS], None)
-    extractor = read_html(decoded)
-    return Page(url, final_url, response.status, content_type, extractor.text()[:MAX_TEXT_CHARS], None,
-                published=extractor.published())
+    read = html_text(decoded)
+    if isinstance(read, str):
+        return Page(url, final_url, response.status, content_type, "", read)
+    return Page(url, final_url, response.status, content_type, read[0], None, published=read[1])
 
 
 class TextExtractor(HTMLParser):
@@ -439,5 +466,37 @@ def read_html(html: str) -> TextExtractor:
     return extractor
 
 
+def html_text(html: str) -> tuple[str, str | None] | str:
+    """(visible text, publication day) of a page, parsed in a child process with caps on time and memory; else the
+    problem: unreadable-format when the page breaks them, READER_NOT_STARTED when the child never read it."""
+    try:
+        done = subprocess.run([sys.executable, "-I", "-m", __name__], input=html.encode("utf-8", "replace"),
+                              capture_output=True, timeout=HTML_SECONDS, check=False, env=CHILD_ENV,
+                              preexec_fn=confine if os.name == "posix" else None)
+    except subprocess.TimeoutExpired:
+        return "unreadable-format"
+    except (subprocess.SubprocessError, OSError):
+        return READER_NOT_STARTED
+    if done.returncode != 0:
+        return READER_NOT_STARTED if done.returncode == 1 else "unreadable-format"
+    text, published = json.loads(done.stdout)
+    return text, published
+
+
 def visible_text(html: str) -> str:
-    return read_html(html).text()
+    """Of a short fragment (a feed's title), in this process: cut, so that broken markup costs nothing."""
+    return read_html(html[:MAX_FRAGMENT_CHARS]).text()
+
+
+def main() -> int:
+    """The child of `html_text`."""
+    try:
+        page = read_html(sys.stdin.buffer.read().decode("utf-8", "replace"))
+        sys.stdout.write(json.dumps([page.text()[:MAX_TEXT_CHARS], page.published()]))
+    except Exception:  # noqa: BLE001 - any failure of a hostile page means "not read"
+        return UNREADABLE_PAGE
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
