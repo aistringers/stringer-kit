@@ -35,6 +35,7 @@ REQUEST_FIELDS = ("issue", "title", "topic_id", "subcategory", "languages", "tri
 def poll(gateway: Gateway, folder: Path, auto_accept: bool, desk: Desk | None = None,
          now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> list[str]:
     """One round; returns what it did, one line each (no text written by others but the desk's topic title)."""
+    folder.mkdir(parents=True, exist_ok=True)  # `watch` may wait on it before the first assignment
     estimate = delivery_estimate(desk or load_desk(), now())
     inbox = gateway.inbox()
     status = inbox.get("status")

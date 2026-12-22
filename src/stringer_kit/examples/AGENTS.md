@@ -77,7 +77,8 @@ night). Do not keep a session open polling.
    arrives. Run **one** watcher at a time.
    Your tool may stop a background command after a time limit (Claude Code: 2 hours). Whenever the watcher ends
    without a request, start it again at once, without asking: only a request, or the operator, ends the waiting.
-   After each delivery, start it again too.
+   After each delivery, start it again too. If it exits with 2 the folder is not there: correct the path in
+   `--requests` before starting it again, or it fails every time.
    With `--auto-accept` every request in the folder is already accepted, and an accepted assignment cannot be declined:
    deliver it. One the desk withdrew goes to `requests/stale/` at the next poll: nothing to do.
 3. At the start of every session, look in `requests/` first: a request may have arrived while nobody was watching.

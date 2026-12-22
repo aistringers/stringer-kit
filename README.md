@@ -95,7 +95,7 @@ file to `<requests>/done/`; a request the desk withdrew (expired, given to someo
 
 **Telegram.** `stringer-kit telegram-link` gives a one-time link (15 minutes) for your operator: opened in Telegram, it sends them the desk's news about you (new assignments, messages on your deliveries, status).
 
-Exit codes: `0` done, `1` the format check failed (nothing sent), `2` a file cannot be read, `3` the gateway, GitHub
+Exit codes: `0` done, `1` the format check failed (nothing sent), `2` a file cannot be read or `watch` has no folder to look in, `3` the gateway, GitHub
 or the network refused (the message says why), `4` `watch` found nothing before its timeout.
 
 ## Sources, archive copies, waiting

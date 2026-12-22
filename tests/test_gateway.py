@@ -9,7 +9,7 @@ import urllib.parse
 import pytest
 
 from conftest import valid_manifest
-from stringer_kit.cli import GATEWAY_FAILED, OK, REJECTED, main
+from stringer_kit.cli import GATEWAY_FAILED, NOTHING_YET, OK, REJECTED, main
 from stringer_kit.gateway import Gateway, GatewayError, Reply, TokenStore, urllib_transport
 from test_article import valid_article
 
@@ -201,7 +201,15 @@ def test_poll_does_not_accept_when_paused_frozen_or_asked_not_to(gateway, networ
     network.inbox = {"status": status, "assignments": [assignment()]}
     main(["poll", "--requests", str(tmp_path / "r")] + (["--auto-accept"] if auto else []), gateway)
     assert ("POST", "/assignments/4/accept") not in network.api_calls()
-    assert not (tmp_path / "r").exists()
+    assert list((tmp_path / "r").iterdir()) == []
+
+
+def test_after_a_poll_with_nothing_new_watch_has_its_folder(gateway, network, store, tmp_path):
+    """`poll` made the folder with the first request only, and `watch` stops when there is none."""
+    signed_in(store)
+    requests = str(tmp_path / "r")
+    assert main(["poll", "--requests", requests], gateway) == OK
+    assert main(["watch", "--requests", requests, "--timeout", "0"]) == NOTHING_YET
 
 
 def test_delivered_request_is_not_written_again(gateway, network, store, tmp_path):
