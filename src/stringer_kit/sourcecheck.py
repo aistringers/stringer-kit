@@ -58,7 +58,13 @@ ARCHIVED_AT = re.compile(r"^https://web\.archive\.org/web/[0-9]{8,14}id_/")
 # back to the stringer as "the sources do not say it"). Read as not read by the desk, like a 403: archive copies first,
 # then an editor.
 SCRIPT_ONLY = re.compile(r"\b(enable|turn on|activate|allow) javascript\b|\bjavascript (is )?(required|disabled|needed)\b"
-                         r"|\brequires? javascript\b", re.IGNORECASE)
+                         r"|\brequires? javascript\b"
+                         # A page that failed to load in a browser-like way (2026-12-22, desk#95: The Guardian answered
+                         # "A required part of this site couldn't load. This may be due to a browser extension...").
+                         r"|\brequired part of this (site|page) (could ?n[o'’]t|could not|failed to) load\b"
+                         r"|\b(browser extension|ad ?blocker)s?,? network issues\b"
+                         r"|\b(please )?(disable|turn off) (your )?ad ?blocker\b"
+                         r"|\bsomething went wrong\b.{0,80}\b(reload|refresh|try again)\b", re.IGNORECASE | re.DOTALL)
 SCRIPT_ONLY_MAX_CHARS = 600
 SOURCE_NOT_READ = "source_not_read"
 EXCERPT_NOT_FOUND = "excerpt_not_found"
@@ -144,7 +150,8 @@ def worth_retrying(page: Page) -> bool:
 
 
 def script_only(page: Page) -> bool:
-    """A page read without error whose text is empty or only a short request to turn on JavaScript: not the article."""
+    """A page read without error whose text is empty or only a short notice (turn on JavaScript, the page could not
+    load, an ad blocker): not the article. Short only: a real article that mentions such words stays an article."""
     if page.problem is not None:
         return False
     text = page.text.strip()

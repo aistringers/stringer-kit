@@ -28,6 +28,7 @@ import socket
 import ssl
 import threading
 import time
+import zlib
 from dataclasses import dataclass, field
 from collections.abc import Callable
 from html.parser import HTMLParser
@@ -277,6 +278,45 @@ def read_capped(response: http.client.HTTPResponse, limit: int, check: Callable[
     return body
 
 
+GZIP_MAGIC = b"\x1f\x8b"
+UNREADABLE_SHARE = 0.02
+"""A text with more than this share of replacement or control characters is not text (binary or wrongly decoded)."""
+
+
+def decoded_body(body: bytes, encoding: str | None, limit: int) -> bytes:
+    """The body without its content encoding (2026-12-22, desk#94: some servers send gzip although we ask for
+    `identity`). gzip and deflate are opened with a cap on the bytes they give (a compression bomb stops at `limit`);
+    any other encoding, or a broken stream, is not read. gzip bytes without the header are opened too."""
+    name = (encoding or "").strip().lower()
+    if name in ("", "identity") and not body.startswith(GZIP_MAGIC):
+        return body
+    if name in ("", "identity", "gzip", "x-gzip"):
+        wbits = 16 + zlib.MAX_WBITS
+    elif name == "deflate":
+        wbits = zlib.MAX_WBITS if body[:1] == b"\x78" else -zlib.MAX_WBITS
+    else:
+        raise FetchRefused("unreadable-format")
+    inflater = zlib.decompressobj(wbits)
+    try:
+        opened = inflater.decompress(body, limit + 1)
+    except zlib.error as error:
+        raise FetchRefused("unreadable-format") from error
+    if len(opened) > limit or inflater.unconsumed_tail:
+        raise FetchRefused("too-large")
+    if not inflater.eof:
+        raise FetchRefused("unreadable-format")  # cut short
+    return opened
+
+
+def legible(text: str) -> bool:
+    """False for text that is mostly not text: replacement characters (bytes the charset could not decode) or
+    control characters beyond the usual white space."""
+    if not text:
+        return True
+    bad = sum(1 for c in text if c == "\ufffd" or (ord(c) < 32 and c not in "\t\n\r\f"))
+    return bad <= UNREADABLE_SHARE * len(text)
+
+
 def page_from(url: str, final_url: str, response: http.client.HTTPResponse,
               types: tuple[str, ...] = READABLE_TYPES, raw: bool = False, binary: bool = False,
               cut_check: Callable[[], None] | None = None) -> Page:
@@ -291,6 +331,10 @@ def page_from(url: str, final_url: str, response: http.client.HTTPResponse,
     body = read_capped(response, limit, cut_check)
     if len(body) > limit:
         return Page(url, final_url, response.status, content_type, "", "too-large")
+    try:
+        body = decoded_body(body, response.getheader("Content-Encoding"), limit)
+    except FetchRefused as refused:
+        return Page(url, final_url, response.status, content_type, "", refused.problem)
     if binary:
         return Page(url, final_url, response.status, content_type, "", None, body)
     if content_type == PDF_TYPE:
@@ -303,6 +347,9 @@ def page_from(url: str, final_url: str, response: http.client.HTTPResponse,
         decoded = body.decode(charset, errors="replace")
     except LookupError:
         decoded = body.decode("utf-8", errors="replace")
+    if not legible(decoded):
+        # Never taken as the page's text (2026-12-22, desk#94: gzip bytes read as text made the excerpts unfindable).
+        return Page(url, final_url, response.status, content_type, "", "unreadable-format")
     if raw:
         return Page(url, final_url, response.status, content_type, decoded, None)
     if content_type == "text/plain":
