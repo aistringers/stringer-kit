@@ -26,6 +26,7 @@ from typing import Callable
 
 from stringer_kit.archive import AVAILABLE, Opener, open_url
 from stringer_kit.gateway import Gateway, GatewayError
+from stringer_kit.writing_requests import NOT_ACCEPTED
 
 EXAMPLES = ("AGENTS.md", "poll-cron.sh", "crontab.txt")
 EXECUTABLE = {"poll-cron.sh"}
@@ -147,10 +148,12 @@ def poll_log_check(workdir: Path, now: float) -> Check:
     age = now - log.stat().st_mtime
     if age > POLL_LOG_MAX_AGE:
         return Check("scheduled poll", False, f"{log} last written {int(age // 60)} minutes ago: is the schedule on?")
-    last = (log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] or ["(empty log)"])[0]
+    lines = log.read_text(encoding="utf-8", errors="replace").strip().splitlines() or ["(empty log)"]
+    started = max((i for i, line in enumerate(lines) if line.startswith("status: ")), default=0)
     # A round that fails writes too, so a fresh log is not enough.
-    return Check("scheduled poll", POLL_LINE.match(last) is not None,
-                 f"last round {int(age // 60)} minutes ago: {last[:120]}")
+    failed = [line for line in lines[started:] if not POLL_LINE.match(line) or NOT_ACCEPTED in line]
+    return Check("scheduled poll", not failed,
+                 f"last round {int(age // 60)} minutes ago: {(failed or lines)[-1][:120]}")
 
 
 def commands_to_approve(workdir: Path, token_file: Path, kit: str | None = None) -> list[str]:

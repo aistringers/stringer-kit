@@ -9,8 +9,9 @@ when the desk asks for a correction (a delivery in the inbox with `correct_by`),
 with a `correction` field: the desk's message (claim ids and reasons, fixed sentences), the deadline and the pull
 request. Each correction request comes back once, even if the stringer has not sent the new attempt yet.
 
-A request that is no longer the stringer's work leaves the folder, or `watch` would wake the agent for it forever: a
-declined one goes to `done/`, one the desk withdrew (expired, given to someone else, closed) to `stale/`.
+A request that is no longer the stringer's work leaves the folder, or `watch` would wake the agent for it forever: one
+the desk withdrew (expired, given to someone else, closed) goes to `stale/`. `decline` leaves a mark in `declined/`, so
+that a later poll does not accept what was turned down; once accepted an assignment cannot be declined.
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ from stringer_kit.deadlines import night_deadline
 from stringer_kit.desk import Desk, load_desk
 from stringer_kit.gateway import Gateway, GatewayError
 
+NOT_ACCEPTED = ": not accepted: "
+"""In the line of an assignment the gateway did not let us accept: the round goes on, but it did not go well."""
 ACCEPTING_STATUSES = {"trial", "active"}
 REQUEST_FIELDS = ("issue", "title", "topic_id", "subcategory", "languages", "trial", "reply_by", "deliver_by")
 
@@ -82,20 +85,19 @@ def reopen_for_correction(folder: Path, delivery: dict[str, Any]) -> str:
     pull = delivery.get("pull_request")
     correction = {"by": delivery["correct_by"], "pull_request": pull,
                   "message": (delivery.get("last_message") or {}).get("text", "")}
-    # stale/ too: an article delivered without the kit leaves its request there.
-    for done in [*sorted((folder / "done").glob("*.json")), *sorted((folder / "stale").glob("*.json"))]:
-        request = read_request(done)
-        if request.get("topic_id") != delivery.get("topic_id"):
+    # The folder first: the request already handed over, or one never moved because the article was delivered without the
+    # kit; stale/ for the same reason.
+    for path in [path for place in (folder, folder / "done", folder / "stale") for path in sorted(place.glob("*.json"))]:
+        request = read_request(path)
+        if not path.stem.isdigit() or request.get("topic_id") != delivery.get("topic_id"):
             continue
-        number = done.stem
-        if (request.get("correction") or {}).get("by") == correction["by"]:
-            return f"#{number}: correction by {correction['by']} already handed over"
-        path = folder / f"{number}.json"
-        if path.exists():
-            return f"#{number}: correction by {correction['by']}, request already in the folder"
-        save(path, {**request, "correction": correction})
-        done.unlink()
-        return f"#{number}: correction asked, request back in the folder (correct by {correction['by']})"
+        before = request.get("correction") or {}
+        if (before.get("by"), before.get("message")) == (correction["by"], correction["message"]):
+            return f"#{path.stem}: correction by {correction['by']} already handed over"
+        save(folder / path.name, {**request, "correction": correction})
+        if path.parent != folder:
+            path.unlink()
+        return f"#{path.stem}: correction asked, request back in the folder (correct by {correction['by']})"
     return f"delivery #{pull}: correction asked by {correction['by']}, no delivered request found"
 
 
@@ -118,11 +120,13 @@ def handle(gateway: Gateway, folder: Path, assignment: dict[str, Any], accepting
         if not accepting:
             return f"#{number}: waiting for a reply by {assignment.get('reply_by')}"
         if (folder / "done" / f"{number}.json").exists():
-            return f"#{number}: already declined, waiting for the desk"
+            return f"#{number}: already delivered, waiting for the desk"
+        if (folder / "declined" / f"{number}.json").exists():
+            return f"#{number}: declined, waiting for the desk"
         try:
             gateway.accept(number)
         except GatewayError as error:  # e.g. expired since the inbox was read: the other assignments go on
-            return f"#{number}: not accepted: {error}"
+            return f"#{number}{NOT_ACCEPTED}{error}"
         assignment = {**assignment, "state": "accepted"}
     if assignment.get("state") != "accepted":
         return f"#{number}: {assignment.get('state')}"
@@ -153,8 +157,18 @@ def write_request(folder: Path, number: int, assignment: dict[str, Any], estimat
     return "updated" if existed else "written"
 
 
+def reply_sent(inbox: dict[str, Any], number: int) -> bool:
+    """Whether the assignment is already accepted, or its acceptance is on its way to the desk."""
+    return any(assignment.get("issue") == number and (assignment.get("state") == "accepted" or assignment.get("accept_sent"))
+               for assignment in inbox.get("assignments", []))
+
+
+def mark_declined(folder: Path, number: int) -> None:
+    save(folder / "declined" / f"{number}.json", {"issue": number})
+
+
 def finish_request(folder: Path, number: int) -> bool:
-    """Moves the request to done/ after a delivery or a refusal; False if there was none."""
+    """Moves the request to done/ after a delivery; False if there was none."""
     path = folder / f"{number}.json"
     if not path.exists():
         return False

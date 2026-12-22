@@ -43,7 +43,7 @@ from stringer_kit.sourcecheck import wait as sourcecheck_wait
 from stringer_kit.skeleton import write_skeleton
 from stringer_kit.watch import CHECK_SECONDS, wait_for_requests
 from stringer_kit.workdir import commands_to_approve, doctor, init
-from stringer_kit.writing_requests import finish_request, poll
+from stringer_kit.writing_requests import NOT_ACCEPTED, finish_request, mark_declined, poll, reply_sent
 
 OK, REJECTED, UNUSABLE, GATEWAY_FAILED, NOTHING_YET = 0, 1, 2, 3, 4
 source_fetcher = fetch
@@ -500,9 +500,10 @@ def run_inbox(args: argparse.Namespace) -> int:
 
 
 def run_poll(args: argparse.Namespace) -> int:
-    for line in poll(gateway_of(args), args.requests, args.auto_accept):
+    lines = poll(gateway_of(args), args.requests, args.auto_accept)
+    for line in lines:
         print(line)
-    return OK
+    return GATEWAY_FAILED if any(NOT_ACCEPTED in line for line in lines) else OK
 
 
 def run_apply(args: argparse.Namespace) -> int:
@@ -513,9 +514,13 @@ def run_apply(args: argparse.Namespace) -> int:
 
 
 def run_decline(args: argparse.Namespace) -> int:
-    result = gateway_of(args).decline(args.assignment)
-    if finish_request(args.requests, args.assignment):
-        print(f"request {args.assignment} moved to {args.requests / 'done'}", file=sys.stderr)
+    gateway = gateway_of(args)
+    if reply_sent(gateway.inbox(), args.assignment):
+        print(f"error: assignment {args.assignment} is already accepted and the desk ignores a refusal now: deliver it "
+              "by its deadline. Nothing sent.", file=sys.stderr)
+        return REJECTED
+    result = gateway.decline(args.assignment)
+    mark_declined(args.requests, args.assignment)
     return show(result)
 
 

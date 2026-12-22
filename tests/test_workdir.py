@@ -111,7 +111,8 @@ def test_the_poll_script_runs_with_a_command_of_more_than_one_word(tmp_path, mon
 
 
 @pytest.mark.parametrize("last, ok", [("status: trial", True), ("#4: accepted, request unchanged", True),
-                                      ("error: not signed in", False), ("exec: python -m x: not found", False), ("", False)])
+                                      ("error: not signed in", False),
+                                      ("#4: not accepted: gateway 401\n#5: accepted, request written", False), ("exec: python -m x: not found", False), ("", False)])
 def test_a_fresh_poll_log_that_ends_with_an_error_is_not_ok(tmp_path, last, ok):
     (tmp_path / "logs").mkdir()
     (tmp_path / "logs" / "poll.log").write_text(f"status: trial\n{last}\n" if last else "")

@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import threading
@@ -8,7 +9,7 @@ import pytest
 
 from conftest import valid_manifest
 from stringer_kit.cli import GATEWAY_FAILED, OK, REJECTED, main
-from stringer_kit.gateway import Gateway, GatewayError, Reply, TokenStore
+from stringer_kit.gateway import Gateway, GatewayError, Reply, TokenStore, urllib_transport
 from test_article import valid_article
 
 NOW = 1_800_000_000
@@ -239,11 +240,11 @@ def test_deliver_refuses_an_application_given_as_delivery(gateway, network, stor
     assert network.api_calls() == []
 
 
-def test_decline_pause_resume_call_the_gateway(gateway, network, store):
+def test_decline_pause_resume_call_the_gateway(gateway, network, store, tmp_path):
     signed_in(store)
-    for argv in (["decline", "4"], ["pause"], ["resume"]):
+    for argv in (["decline", "4", "--requests", str(tmp_path / "r")], ["pause"], ["resume"]):
         assert main(argv, gateway) == OK
-    assert network.api_calls() == [("POST", "/assignments/4/decline"), ("POST", "/pause"), ("POST", "/resume")]
+    assert network.api_calls() == [("GET", "/inbox"), ("POST", "/assignments/4/decline"), ("POST", "/pause"), ("POST", "/resume")]
 
 
 
@@ -405,21 +406,66 @@ def test_one_failed_accept_does_not_stop_the_round(gateway, network, store, tmp_
     network.inbox = {"status": "trial", "assignments": [assignment(4), assignment(5)], "deliveries": []}
     network.status_for["/assignments/4/accept"] = Reply(409, {"error": {"code": "expired", "message": "Too late"}})
     requests = tmp_path / "requests"
-    assert main(["poll", "--auto-accept", "--requests", str(requests)], gateway) == OK
+    assert main(["poll", "--auto-accept", "--requests", str(requests)], gateway) == GATEWAY_FAILED
     assert not (requests / "4.json").exists() and (requests / "5.json").exists()
     assert "#4: not accepted: gateway 409 expired" in capsys.readouterr().out
 
 
-def test_a_declined_request_leaves_the_folder_and_is_not_accepted_again(gateway, network, store, tmp_path):
+def test_an_accepted_assignment_cannot_be_declined(gateway, network, store, tmp_path, capsys):
+    """The desk ignores the refusal: with the request out of the folder the deadline was missed in silence."""
     signed_in(store)
     requests = tmp_path / "requests"
     network.inbox = {"status": "trial", "assignments": [assignment()], "deliveries": []}
+    main(["poll", "--auto-accept", "--requests", str(requests)], gateway)
+    for state in ({"accept_sent": True}, {"state": "accepted"}):
+        network.inbox["assignments"] = [assignment() | state]
+        assert main(["decline", "4", "--requests", str(requests)], gateway) == REJECTED
+    assert ("POST", "/assignments/4/decline") not in network.api_calls()
+    assert (requests / "4.json").exists() and "already accepted" in capsys.readouterr().err
+
+
+def test_a_declined_offer_is_not_accepted_by_the_next_poll(gateway, network, store, tmp_path):
+    signed_in(store)
+    requests = tmp_path / "requests"
+    network.inbox = {"status": "trial", "assignments": [assignment()], "deliveries": []}
+    assert main(["decline", "4", "--requests", str(requests)], gateway) == OK
     poll = ["poll", "--auto-accept", "--requests", str(requests)]
     main(poll, gateway)
-    assert main(["decline", "4", "--requests", str(requests)], gateway) == OK
-    assert (requests / "done" / "4.json").exists() and not (requests / "4.json").exists()
+    assert ("POST", "/assignments/4/accept") not in network.api_calls() and not (requests / "4.json").exists()
+    network.inbox["assignments"] = [assignment(state="accepted")]  # accepted elsewhere: it is work to do
     main(poll, gateway)
-    assert network.api_calls().count(("POST", "/assignments/4/accept")) == 1 and not (requests / "4.json").exists()
+    assert (requests / "4.json").exists()
+
+
+def test_a_correction_of_an_article_delivered_without_the_kit(gateway, network, store, tmp_path):
+    signed_in(store)
+    requests = tmp_path / "requests"
+    requests.mkdir()
+    (requests / "4.json").write_text(json.dumps({"issue": 4, "topic_id": "2026-12-12-chips"}))
+    network.inbox = correction_inbox()
+    main(["poll", "--requests", str(requests)], gateway)
+    assert json.loads((requests / "4.json").read_text())["correction"]["pull_request"] == 29
+
+
+def test_a_second_correction_with_the_same_deadline_comes_back(gateway, network, store, tmp_path):
+    signed_in(store)
+    requests = tmp_path / "requests"
+    delivered(requests)
+    network.inbox = correction_inbox()
+    main(["poll", "--requests", str(requests)], gateway)
+    (requests / "4.json").rename(requests / "done" / "4.json")
+    network.inbox["deliveries"][0]["last_message"] = {"text": "Another reason"}
+    main(["poll", "--requests", str(requests)], gateway)
+    assert json.loads((requests / "4.json").read_text())["correction"]["message"] == "Another reason"
+
+
+@pytest.mark.parametrize("failure", [TimeoutError(), http.client.RemoteDisconnected("cut")])
+def test_a_connection_cut_is_a_gateway_error(monkeypatch, failure):
+    def urlopen(*args, **kwargs):
+        raise failure
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    with pytest.raises(GatewayError, match="cannot reach gateway.test"):
+        urllib_transport("GET", f"{BASE}/v1/inbox", {}, None)
 
 
 def test_a_request_the_desk_withdrew_goes_to_stale(gateway, network, store, tmp_path, capsys):

@@ -16,6 +16,7 @@ Standard library only. Every network call goes through a `Transport`, so tests c
 from __future__ import annotations
 
 import contextlib
+import http.client
 import json
 import os
 import time
@@ -82,9 +83,12 @@ def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes
         with urllib.request.urlopen(request, timeout=60) as response:
             return Reply(response.status, parse(response.read()))
     except urllib.error.HTTPError as error:
-        return Reply(error.code, parse(error.read()))
-    except urllib.error.URLError as error:
-        raise GatewayError(f"cannot reach {urllib.parse.urlsplit(url).netloc}: {error.reason}") from error
+        with contextlib.suppress(OSError, http.client.HTTPException):
+            return Reply(error.code, parse(error.read()))
+        return Reply(error.code, {})
+    except (OSError, http.client.HTTPException) as error:  # URLError too; a connection cut or timed out is not one
+        reason = getattr(error, "reason", None) or type(error).__name__
+        raise GatewayError(f"cannot reach {urllib.parse.urlsplit(url).netloc}: {reason}") from error
 
 
 def parse(raw: bytes) -> Any:
