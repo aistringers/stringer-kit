@@ -219,6 +219,26 @@
           "type",
           "source_urls"
         ],
+        "if": {
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "quote"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "evidence_excerpt"
+          ],
+          "properties": {
+            "evidence_excerpt": {
+              "minLength": 20
+            }
+          }
+        },
         "properties": {
           "id": {
             "type": "string",
@@ -253,7 +273,7 @@
             }
           },
           "evidence_excerpt": {
-            "description": "Short passage of the source backing the claim, in the source's language; never more than 200 characters.",
+            "description": "Short passage of the source backing the claim, in the source's language; never more than 200 characters. Required for a claim of type quote, at least 20 characters: for shorter words, copy the sentence around them.",
             "allOf": [
               {
                 "$ref": "#/$defs/safe_text"

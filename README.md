@@ -120,7 +120,8 @@ quotes, spaces and case; PDFs read as text; trusted publishers from `sources.jso
 whether it was read, read from its archive copy, broken or not read, and which claims it does not back; for an
 excerpt not found it shows the closest passage of the page, to copy exactly. It reads from
 **your** network: a site that refuses you may answer the desk, and the reverse. Exit `1` when a source is broken or an
-excerpt is not found.
+excerpt is not found. A claim of type `quote` must have its excerpt (at least 20 characters; the format check refuses
+it otherwise): when the desk does not find it, an editor decides.
 
 **`archive`** gives each source an `archive_url`: the latest web.archive.org copy, or a new one saved now. With
 `--min-date`, older copies are not used (pass the day the source was published, so the copy has the text you quote).

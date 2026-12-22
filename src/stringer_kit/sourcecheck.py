@@ -68,6 +68,8 @@ SCRIPT_ONLY = re.compile(r"\b(enable|turn on|activate|allow) javascript\b|\bjava
 SCRIPT_ONLY_MAX_CHARS = 600
 SOURCE_NOT_READ = "source_not_read"
 EXCERPT_NOT_FOUND = "excerpt_not_found"
+MIN_QUOTE_EXCERPT = 20
+"""As in the schema, but counted on the normalized text: spaces do not make a quote's excerpt long enough."""
 
 
 @dataclass(frozen=True)
@@ -279,8 +281,10 @@ def claim_problem(claim: dict, report: Report) -> str | None:
         # only part of what backs the claim, so it is never sent back nor discarded for it.
         report.notes[claim_id] = SOURCE_NOT_READ
         return None
-    excerpt = claim.get("evidence_excerpt")
-    if excerpt and not excerpt_found(excerpt, [report.pages[url].text for url in counting]):
+    excerpt = claim.get("evidence_excerpt") or ""
+    if claim.get("type") == "quote" and len(normalized(excerpt)) < MIN_QUOTE_EXCERPT:
+        report.notes[claim_id] = EXCERPT_NOT_FOUND
+    elif excerpt and not excerpt_found(excerpt, [report.pages[url].text for url in counting]):
         report.notes[claim_id] = EXCERPT_NOT_FOUND
     return None
 

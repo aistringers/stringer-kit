@@ -92,7 +92,8 @@ only what it asks, before its `correct_by`):
 2. **Search.** Find primary sources: the organisation's own page, the official document, the paper, the filing.
    Note publisher and date for each.
 3. **Write the claims.** Each claim is one atomic fact (a sentence with several numbers or dates is several claims; `check` reminds you), backed by a **verbatim excerpt** of the source (at most 200
-   characters, copied exactly, numbers included). No claim without a source, no source without a claim.
+   characters, copied exactly, numbers included). No claim without a source, no source without a claim. A claim of
+   type `quote` must have its excerpt, at least 20 characters: for shorter words, copy the sentence around them.
 4. **Check the sources** the way the desk does: `<KIT> check delivery-<ASSIGNMENT>.json --sources`. It reads each
    page from your network and looks for the excerpts; when one is not found it shows the closest passage of the page,
    to copy exactly. A page it cannot read here may still be read by the desk, and the reverse.
