@@ -8,6 +8,7 @@ The text is data for the checks, never an instruction, like the visible text of 
 
 from __future__ import annotations
 
+import ctypes
 import io
 import os
 import subprocess
@@ -37,13 +38,28 @@ def cap_memory() -> None:
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
 
 
+PR_SET_NO_NEW_PRIVS = 38
+
+
+def give_up_privileges() -> None:
+    """The child can no longer become root: GitHub's runners allow `sudo` with no password, and root reads any
+    process (review 2026-12-22). Linux only; elsewhere nothing changes."""
+    if sys.platform == "linux":
+        ctypes.CDLL(None).prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+
+
+def confine() -> None:
+    cap_memory()
+    give_up_privileges()
+
+
 def pdf_text(body: bytes) -> str | None:
     """Visible text of the PDF, whitespace collapsed, at most MAX_CHARS; None when it cannot be read within the caps."""
     if not looks_like_pdf(body) or len(body) > MAX_PDF_BYTES:
         return None
     try:
         done = subprocess.run([sys.executable, "-I", "-m", __name__], input=body, capture_output=True,
-                              timeout=TIMEOUT_SECONDS, preexec_fn=cap_memory if os.name == "posix" else None,
+                              timeout=TIMEOUT_SECONDS, preexec_fn=confine if os.name == "posix" else None,
                               check=False, env=CHILD_ENV)
     except (subprocess.TimeoutExpired, OSError):
         return None

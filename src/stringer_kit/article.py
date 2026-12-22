@@ -17,16 +17,21 @@ from pydantic import AwareDatetime, Field, ValidationError
 from stringer_kit.contract import Frozen, Problem, Rejected, schema_problems
 from stringer_kit.manifest import Manifest
 
-URL_IN_TEXT = re.compile(r"https?://[^\s<>()\[\]\"']+")
+URL_IN_TEXT = re.compile(r"https?://[^\s<>()\[\]\"']+", re.IGNORECASE)
 MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(([^)\s]*)[^)]*\)")
 MARKDOWN_LINK = re.compile(r"(?<!!)\[[^\]]*\]\(\s*<?([^)\s>]*)")
 LINK_TARGET = re.compile(r"\]\(\s*<?([^)\s>]*)")
 """Any target, whatever the text before it: with an escaped bracket in it (`[a\\]](//x)`) MARKDOWN_LINK sees nothing."""
-INLINE_LINK = re.compile(r"\[[^\]]*\]\([^)]*\)")
-BARE_ADDRESS = re.compile(r"(?<![\w/.@-])(?:www\.[\w-]+\.\w|ftp://\w)[^\s<>()\[\]\"']*", re.IGNORECASE)
+INLINE_LINK = re.compile(r"""\[[^\]]*\]\(\s*<?[^\s<>()]*>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)""")
+"""One address and at most a title in quotes: anything more between the parentheses is looked at as text."""
+BARE_ADDRESS = re.compile(r"(?<![^\W_])(?<![/.@-])(?:www\.[\w@-]+\.\w|ftp://\w)[^\s<>()\[\]\"']*", re.IGNORECASE)
 """What Hugo turns into a link without http(s)://."""
-LINK_DEFINITION = re.compile(r"^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*\[(?!\^)(?:\\.|[^\[\]\\])+\]:", re.MULTILINE)
-"""`[r]: address`, the far end of a reference link `[text][r]`; `[^1]:` is a footnote."""
+LINK_DEFINITION = re.compile(r"^[ \t]*(?:>[ \t]*|(?:[-*+:]|\d+[.)])[ \t]+|\[\^[^\]\n]+\]:[ \t]*)*"
+                             r"\[(?!\^)(?:\\.|[^\[\]\\])+\]:", re.MULTILINE)
+"""`[r]: address`, the far end of a reference link `[text][r]`, also inside quotes, lists, footnotes and definitions;
+`[^1]:` alone is a footnote."""
+CODE = re.compile(r"^(`{3,}|~{3,})[^`\n]*\n.*?^\1[ \t]*$|(?<![\\`])`[^`\n]+`(?!`)", re.MULTILINE | re.DOTALL)
+"""A closed fence at the start of a line, or a span on one line: never a link on the site."""
 IMAGE_PLACEHOLDER = re.compile(r"image:([0-9]+)")
 HTML_TAG = re.compile(r"<\s*/?\s*[a-zA-Z][^>]*>")
 TRAILING_PUNCTUATION = ".,;:!?"
@@ -260,9 +265,10 @@ def links_outside_sources(body: str, listed: set[str]) -> list[str]:
 def links_in_other_forms(body: str) -> list[str]:
     """Links whose address the check on the sources does not see: refused, whatever they point to (the user's decision,
     2026-12-22). The site shows them as plain text anyway: here the stringer learns it before publication."""
-    plain = URL_IN_TEXT.sub(" ", INLINE_LINK.sub(" ", body))
+    text = CODE.sub(" ", body)
+    plain = URL_IN_TEXT.sub(" ", INLINE_LINK.sub(" ", text))
     problems = [f"address without http(s)://: {match.group(0)!r}" for match in BARE_ADDRESS.finditer(plain)]
-    return problems + [f"link definition: {match.group(0).strip()!r}" for match in LINK_DEFINITION.finditer(body)]
+    return problems + [f"link definition: {match.group(0).strip()!r}" for match in LINK_DEFINITION.finditer(text)]
 
 
 def image_problems(body: str, image_count: int) -> list[str]:
