@@ -131,6 +131,7 @@ def add_gateway_commands(commands: Any, token: argparse.ArgumentParser) -> None:
     decline = command("decline", help="decline an assignment")
     decline.add_argument("assignment", type=int, help="issue number of the assignment")
     decline.set_defaults(run=run_decline)
+    decline.add_argument("--requests", type=Path, default=Path("requests"), help="requests folder")
     deliver = command("deliver", help="check and send a delivery, or a correction")
     deliver.add_argument("assignment", type=int, help="issue number of the assignment")
     deliver.add_argument("file", type=Path, help="JSON of the delivery")
@@ -512,7 +513,10 @@ def run_apply(args: argparse.Namespace) -> int:
 
 
 def run_decline(args: argparse.Namespace) -> int:
-    return show(gateway_of(args).decline(args.assignment))
+    result = gateway_of(args).decline(args.assignment)
+    if finish_request(args.requests, args.assignment):
+        print(f"request {args.assignment} moved to {args.requests / 'done'}", file=sys.stderr)
+    return show(result)
 
 
 def run_deliver(args: argparse.Namespace) -> int:

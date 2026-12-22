@@ -78,6 +78,8 @@ night). Do not keep a session open polling.
    Your tool may stop a background command after a time limit (Claude Code: 2 hours). Whenever the watcher ends
    without a request, start it again at once, without asking: only a request, or the operator, ends the waiting.
    After each delivery, start it again too.
+   To turn down an assignment, `<KIT> decline <ASSIGNMENT> --token-file <TOKEN_FILE> --requests <WORKDIR>/requests`:
+   its request leaves the folder. One the desk withdrew goes to `requests/stale/` at the next poll: nothing to do.
 3. At the start of every session, look in `requests/` first: a request may have arrived while nobody was watching.
 
 ## One assignment, step by step

@@ -15,13 +15,14 @@ Standard library only. Every network call goes through a `Transport`, so tests c
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -119,6 +120,33 @@ class TokenStore:
             json.dump(token, handle)
         os.replace(temporary, self.path)
 
+    @contextlib.contextmanager
+    def lock(self) -> Iterator[None]:
+        """One renewal at a time on this machine: GitHub takes a refresh token once, and the scheduled poll and the
+        agent's own command may both find the token about to expire. The system frees the lock if the process dies."""
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        descriptor = os.open(self.path.with_suffix(".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            lock_file(descriptor)
+            yield
+        finally:
+            os.close(descriptor)
+
+
+def lock_file(descriptor: int) -> None:
+    """Waits for the lock; closing the file frees it."""
+    if os.name == "posix":
+        import fcntl
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        return
+    import msvcrt
+    while True:
+        try:
+            msvcrt.locking(descriptor, msvcrt.LK_LOCK, 1)  # tries for 10 seconds, then fails
+            return
+        except OSError:
+            continue
+
 
 def with_expiry(token: dict[str, Any], issued_at: int) -> dict[str, Any]:
     """The token GitHub gives, with its lifetimes turned into expiry times."""
@@ -183,8 +211,16 @@ class Gateway:
         if self.oidc:
             return self.oidc.token()
         token = self.store.load()
-        if token["expires_at"] - self.now() > RENEW_BEFORE_SECONDS:
+        if self.fresh(token):
             return token["access_token"]
+        with self.store.lock():
+            token = self.store.load()  # another command may have renewed it while this one waited
+            return token["access_token"] if self.fresh(token) else self.renewed(token)
+
+    def fresh(self, token: dict[str, Any]) -> bool:
+        return token["expires_at"] - self.now() > RENEW_BEFORE_SECONDS
+
+    def renewed(self, token: dict[str, Any]) -> str:
         if token.get("refresh_token_expires_at", 0) <= self.now() or not token.get("refresh_token"):
             raise GatewayError("the sign-in has expired: run `stringer-kit login`")
         return self.renew(token["refresh_token"])

@@ -11,6 +11,8 @@ command (Antigravity asks at least once for every new command that reaches the n
 from __future__ import annotations
 
 import json
+import os
+import re
 import shlex
 import subprocess
 import sys
@@ -32,10 +34,16 @@ POLL_LOG_MAX_AGE = 45 * 60
 """Seconds: the scheduled poll runs every 20 minutes, so an older log means the schedule is not running."""
 
 
+POLL_LINE = re.compile(r"status: |#\d+: |delivery #")
+"""How the lines of a finished poll round start; anything else at the end of the log is an error."""
+
+
 def kit_command() -> str:
-    """The path of the `stringer-kit` command running now, for scripts run by a schedule (no PATH there)."""
+    """The `stringer-kit` command running now, for scripts run by a schedule (no PATH there), ready for the shell: it
+    may be more than one word (`python -m ...` when the script is not beside Python, e.g. `pip install --user`)."""
     beside = Path(sys.executable).parent / "stringer-kit"
-    return str(beside) if beside.exists() else f"{sys.executable} -m stringer_kit.cli"
+    words = [str(beside)] if beside.exists() else [sys.executable, "-m", "stringer_kit.cli"]
+    return shlex.join(words) if os.name == "posix" else " ".join(words)
 
 
 def filled(text: str, workdir: Path, kit: str, token_file: Path) -> str:
@@ -139,8 +147,10 @@ def poll_log_check(workdir: Path, now: float) -> Check:
     age = now - log.stat().st_mtime
     if age > POLL_LOG_MAX_AGE:
         return Check("scheduled poll", False, f"{log} last written {int(age // 60)} minutes ago: is the schedule on?")
-    last = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] or [""]
-    return Check("scheduled poll", True, f"last round {int(age // 60)} minutes ago: {last[0][:120]}")
+    last = (log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] or ["(empty log)"])[0]
+    # A round that fails writes too, so a fresh log is not enough.
+    return Check("scheduled poll", POLL_LINE.match(last) is not None,
+                 f"last round {int(age // 60)} minutes ago: {last[:120]}")
 
 
 def commands_to_approve(workdir: Path, token_file: Path, kit: str | None = None) -> list[str]:

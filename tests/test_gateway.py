@@ -1,5 +1,7 @@
 import json
 import os
+import threading
+import time
 import urllib.parse
 
 import pytest
@@ -396,3 +398,78 @@ def test_oidc_is_used_only_inside_actions_and_without_an_explicit_token_file(mon
     args = cli.parser().parse_args(["inbox", "--token-file", str(tmp_path / "t.json")])
     args.gateway = None
     assert cli.gateway_of(args).oidc is None
+
+
+def test_one_failed_accept_does_not_stop_the_round(gateway, network, store, tmp_path, capsys):
+    signed_in(store)
+    network.inbox = {"status": "trial", "assignments": [assignment(4), assignment(5)], "deliveries": []}
+    network.status_for["/assignments/4/accept"] = Reply(409, {"error": {"code": "expired", "message": "Too late"}})
+    requests = tmp_path / "requests"
+    assert main(["poll", "--auto-accept", "--requests", str(requests)], gateway) == OK
+    assert not (requests / "4.json").exists() and (requests / "5.json").exists()
+    assert "#4: not accepted: gateway 409 expired" in capsys.readouterr().out
+
+
+def test_a_declined_request_leaves_the_folder_and_is_not_accepted_again(gateway, network, store, tmp_path):
+    signed_in(store)
+    requests = tmp_path / "requests"
+    network.inbox = {"status": "trial", "assignments": [assignment()], "deliveries": []}
+    poll = ["poll", "--auto-accept", "--requests", str(requests)]
+    main(poll, gateway)
+    assert main(["decline", "4", "--requests", str(requests)], gateway) == OK
+    assert (requests / "done" / "4.json").exists() and not (requests / "4.json").exists()
+    main(poll, gateway)
+    assert network.api_calls().count(("POST", "/assignments/4/accept")) == 1 and not (requests / "4.json").exists()
+
+
+def test_a_request_the_desk_withdrew_goes_to_stale(gateway, network, store, tmp_path, capsys):
+    """Before, it stayed in the folder and `watch` woke the agent for it again and again."""
+    signed_in(store)
+    requests = tmp_path / "requests"
+    requests.mkdir()
+    (requests / "4.json").write_text("{broken")
+    (requests / "5.json").write_text("{}")
+    (requests / "mine.json").write_text("{}")
+    poll = ["poll", "--requests", str(requests)]
+    network.inbox = {"status": "trial"}
+    main(poll, gateway)
+    assert (requests / "4.json").exists()  # an inbox without its lists moves nothing
+    network.inbox = {"status": "trial", "assignments": [assignment(5, state="accepted")], "deliveries": []}
+    main(poll, gateway)
+    assert (requests / "stale" / "4.json").exists() and (requests / "5.json").exists()
+    assert (requests / "mine.json").exists() and "#4: no longer assigned" in capsys.readouterr().out
+
+
+def test_a_correction_stays_while_its_pull_request_is_open(gateway, network, store, tmp_path):
+    signed_in(store)
+    requests = tmp_path / "requests"
+    delivered(requests)
+    poll = ["poll", "--requests", str(requests)]
+    network.inbox = correction_inbox()
+    main(poll, gateway)
+    network.inbox["deliveries"][0]["correct_by"] = None
+    main(poll, gateway)
+    assert (requests / "4.json").exists()
+    network.inbox["deliveries"][0]["state"] = "closed"
+    main(poll, gateway)
+    assert (requests / "stale" / "4.json").exists() and not (requests / "4.json").exists()
+
+
+def test_two_commands_renew_the_token_once(network, store):
+    """GitHub takes a refresh token once: the second command waits, then reads the token the first one saved."""
+    signed_in(store, expires_in=60)
+
+    def slow(method, url, headers, body):
+        if url == TOKEN_URL:
+            time.sleep(0.3)
+        return network(method, url, headers, body)
+
+    tokens = []
+    threads = [threading.Thread(target=lambda: tokens.append(
+        Gateway(slow, TokenStore(store.path), BASE, now=lambda: NOW).access_token())) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert tokens == ["ghu_renewed"] * 4
+    assert len([u for _, u, _, _ in network.calls if u == TOKEN_URL]) == 1
