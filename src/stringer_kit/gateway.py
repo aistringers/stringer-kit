@@ -82,7 +82,7 @@ def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes
     sent = {"User-Agent": USER_AGENT, **headers}
     authorization = sent.pop("Authorization", None)
     request = urllib.request.Request(url, method=method, data=body, headers=sent)
-    if authorization:  # never sent again to the address of a redirect, which may be another host (review 2026-12-22)
+    if authorization:  # a redirect is followed, but without it: it may lead to another host (review 2026-12-22)
         request.add_unredirected_header("Authorization", authorization)
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
@@ -167,11 +167,13 @@ def lock_file(descriptor: int) -> None:
 
 
 def with_expiry(token: dict[str, Any], issued_at: int) -> dict[str, Any]:
-    """The token GitHub gives, with its lifetimes turned into expiry times; None when GitHub gives no lifetime, which
-    means that it does not expire."""
+    """The token GitHub gives, with its lifetimes turned into expiry times; None when it does not expire: GitHub gives
+    then neither a lifetime nor a refresh token. A lifetime missing beside a refresh token counts as over: renew."""
     kept = {k: token[k] for k in ("access_token", "refresh_token") if k in token}
-    for lifetime, expiry in (("expires_in", "expires_at"), ("refresh_token_expires_in", "refresh_token_expires_at")):
-        kept[expiry] = None if token.get(lifetime) is None else issued_at + int(token[lifetime])
+    if token.get("expires_in") is None and not token.get("refresh_token"):
+        return {**kept, "expires_at": None, "refresh_token_expires_at": None}
+    kept["expires_at"] = issued_at + int(token.get("expires_in") or 0)
+    kept["refresh_token_expires_at"] = issued_at + int(token.get("refresh_token_expires_in") or 0)
     return kept
 
 
@@ -250,8 +252,7 @@ class Gateway:
         return token["expires_at"] is None or token["expires_at"] - self.now() > RENEW_BEFORE_SECONDS
 
     def renewed(self, token: dict[str, Any]) -> str:
-        until = token.get("refresh_token_expires_at", 0)
-        if not token.get("refresh_token") or (until is not None and until <= self.now()):
+        if (token.get("refresh_token_expires_at") or 0) <= self.now() or not token.get("refresh_token"):
             raise GatewayError("the sign-in has expired: run `stringer-kit login`")
         return self.renew(token["refresh_token"])
 

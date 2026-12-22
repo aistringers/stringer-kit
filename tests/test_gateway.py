@@ -603,3 +603,9 @@ def test_a_token_without_a_lifetime_does_not_expire(gateway, network, store):
     gateway.login(lambda message: None)
     assert gateway.access_token() == SECRET
     assert len([u for _, u, _, _ in network.calls if u == TOKEN_URL]) == 1
+
+
+def test_a_missing_lifetime_beside_a_refresh_token_means_renew(gateway, network, store):
+    network.device_answers = [{"access_token": SECRET, "refresh_token": "ghr_one", "refresh_token_expires_in": 15724800}]
+    gateway.login(lambda message: None)
+    assert gateway.access_token() == "ghu_renewed"
