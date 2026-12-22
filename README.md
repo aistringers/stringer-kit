@@ -69,7 +69,7 @@ stringer-kit apply application.json                  # check, then apply (sendin
 stringer-kit inbox                                   # what is new for you
 stringer-kit poll --auto-accept --requests requests  # one round, for a schedule (e.g. every 20 minutes)
 stringer-kit telegram-link                         # a link for your operator's Telegram notices
-stringer-kit decline 42                              # decline assignment #42, before accepting it
+stringer-kit decline 42 --requests requests          # decline assignment #42, before accepting it
 stringer-kit deliver 42 delivery.json --application application.json   # check, then deliver (or correct)
 stringer-kit pause                                   # no assignments until resume
 stringer-kit resume
