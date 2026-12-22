@@ -41,6 +41,8 @@ def test_json_rejected_delivery(tmp_path, capsys):
     assert len(result["format"]["problems"]) >= 1
     assert result["format"]["problems"][0]["where"]
     assert result["format"]["problems"][0]["message"]
+    # A fixed phrase for public comments, never the document's text (review 2026-12-22, block 5).
+    assert result["format"]["problems"][0]["reason"] == "too short (at least 40 characters)"
     assert result["exit"] == 1
 
 

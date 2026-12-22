@@ -200,7 +200,8 @@ def run_check_json(args: argparse.Namespace, data: Any, kind: str, problems: lis
     result: dict[str, Any] = {
         "file": str(args.file),
         "kind": kind,
-        "format": {"ok": not problems, "problems": [{"where": p.where, "message": p.message} for p in problems]},
+        "format": {"ok": not problems, "problems": [{"where": p.where, "message": p.message,
+                                                         "reason": p.reason} for p in problems]},
     }
     exit_code = REJECTED if problems else OK
     notes = ([note] if (note := commentary_note(data, kind)) else []) + claim_notes(data, kind)

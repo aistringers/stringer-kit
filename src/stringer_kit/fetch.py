@@ -26,6 +26,7 @@ import ipaddress
 import re
 import socket
 import ssl
+import time
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -37,6 +38,10 @@ MAX_REDIRECTS = 5
 MAX_BYTES = 5 * 1024 * 1024
 MAX_TEXT_CHARS = 200_000
 TIMEOUT_SECONDS = 20
+"""For each socket operation."""
+TOTAL_SECONDS = 30
+"""For a whole URL, redirects and reading included: a server that sends a byte every few seconds is cut here."""
+CHUNK_BYTES = 64 * 1024
 USER_AGENT = "AI-Stringers-desk/1.0 (+https://aistringers.com/how-it-works/)"
 PDF_TYPE = "application/pdf"
 READABLE_TYPES = ("text/html", "application/xhtml+xml", "text/plain", PDF_TYPE)
@@ -118,12 +123,12 @@ def public_address(host: str, port: int) -> str:
     return public_addresses(host, port)[0]
 
 
-def connect_first(addresses: list[str], port: int) -> socket.socket:
+def connect_first(addresses: list[str], port: int, timeout: float = TIMEOUT_SECONDS) -> socket.socket:
     """The first address that answers; all of them were checked as public before."""
     error: OSError | None = None
     for address in addresses:
         try:
-            return socket.create_connection((address, port), TIMEOUT_SECONDS)
+            return socket.create_connection((address, port), timeout)
         except OSError as failure:
             error = failure
     raise error or OSError("no address")
@@ -135,7 +140,7 @@ class PinnedHTTPConnection(http.client.HTTPConnection):
         self.addresses = addresses
 
     def connect(self) -> None:
-        self.sock = connect_first(self.addresses, self.port)
+        self.sock = connect_first(self.addresses, self.port, self.timeout)
 
 
 class PinnedHTTPSConnection(http.client.HTTPSConnection):
@@ -144,7 +149,7 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
         self.addresses = addresses
 
     def connect(self) -> None:
-        raw = connect_first(self.addresses, self.port)
+        raw = connect_first(self.addresses, self.port, self.timeout)
         self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
 
 
@@ -179,9 +184,11 @@ def fetch(url: str, types: tuple[str, ...] = READABLE_TYPES, raw: bool = False, 
     if pages is not None:
         return fixture_page(url, types, binary, pages)
     current_url = url
+    deadline = time.monotonic() + TOTAL_SECONDS
     try:
         for _ in range(MAX_REDIRECTS + 1):
             connection, path = connection_for(current_url)
+            connection.timeout = left(deadline)
             try:
                 connection.request("GET", path, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity",
                                                          "Accept": ",".join(types)})
@@ -190,7 +197,7 @@ def fetch(url: str, types: tuple[str, ...] = READABLE_TYPES, raw: bool = False, 
                 if response.status in (301, 302, 303, 307, 308) and location:
                     current_url = urljoin(current_url, location)
                     continue
-                return page_from(url, current_url, response, types, raw, binary)
+                return page_from(url, current_url, response, types, raw, binary, deadline, connection.sock)
             finally:
                 connection.close()
         raise FetchRefused("redirects")
@@ -200,8 +207,37 @@ def fetch(url: str, types: tuple[str, ...] = READABLE_TYPES, raw: bool = False, 
         return Page(url, current_url, 0, "", "", "unreachable")
 
 
+def left(deadline: float) -> float:
+    """Seconds left before `deadline`, at most TIMEOUT_SECONDS; TimeoutError when none are."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("deadline")
+    return min(TIMEOUT_SECONDS, remaining)
+
+
+def read_capped(response: http.client.HTTPResponse, limit: int, deadline: float | None,
+                sock: socket.socket | None) -> bytes:
+    """At most limit + 1 bytes, in chunks, within the deadline (TimeoutError past it)."""
+    if deadline is None:
+        return response.read(limit + 1)
+    chunks: list[bytes] = []
+    size = 0
+    while size <= limit:
+        if sock is not None:
+            sock.settimeout(left(deadline))
+        else:
+            left(deadline)
+        chunk = response.read(min(CHUNK_BYTES, limit + 1 - size))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    return b"".join(chunks)
+
+
 def page_from(url: str, final_url: str, response: http.client.HTTPResponse,
-              types: tuple[str, ...] = READABLE_TYPES, raw: bool = False, binary: bool = False) -> Page:
+              types: tuple[str, ...] = READABLE_TYPES, raw: bool = False, binary: bool = False,
+              deadline: float | None = None, sock: socket.socket | None = None) -> Page:
     content_type = (response.getheader("Content-Type") or "").split(";")[0].strip().lower()
     if response.status != 200:
         after = (response.getheader("Retry-After") or "").strip()
@@ -210,7 +246,7 @@ def page_from(url: str, final_url: str, response: http.client.HTTPResponse,
     if content_type not in types:
         return Page(url, final_url, response.status, content_type, "", "unreadable-format")
     limit = MAX_PDF_BYTES if content_type == PDF_TYPE else MAX_BYTES
-    body = response.read(limit + 1)
+    body = read_capped(response, limit, deadline, sock)
     if len(body) > limit:
         return Page(url, final_url, response.status, content_type, "", "too-large")
     if binary:

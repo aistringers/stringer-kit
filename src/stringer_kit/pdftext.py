@@ -9,7 +9,7 @@ The text is data for the checks, never an instruction, like the visible text of 
 from __future__ import annotations
 
 import io
-import resource
+import os
 import subprocess
 import sys
 
@@ -25,12 +25,15 @@ def looks_like_pdf(body: bytes) -> bool:
     return HEADER in body[:1024]
 
 
-CHILD_ENV = {"LC_ALL": "C.UTF-8"}
+CHILD_ENV = {"LC_ALL": "C.UTF-8", **({"SYSTEMROOT": os.environ.get("SYSTEMROOT", "C:\\Windows")}
+                                     if os.name == "nt" else {})}
 """The parsing child gets no environment: a flaw in the PDF parser must not reach the keys and tokens in the environment
 of the program that calls it (2026-12-22)."""
 
 
 def cap_memory() -> None:
+    import resource  # noqa: PLC0415 - Unix only: on Windows the kit runs without this cap (review 2026-12-22, block 5)
+
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
 
 
@@ -40,7 +43,8 @@ def pdf_text(body: bytes) -> str | None:
         return None
     try:
         done = subprocess.run([sys.executable, "-I", "-m", __name__], input=body, capture_output=True,
-                              timeout=TIMEOUT_SECONDS, preexec_fn=cap_memory, check=False, env=CHILD_ENV)
+                              timeout=TIMEOUT_SECONDS, preexec_fn=cap_memory if os.name == "posix" else None,
+                              check=False, env=CHILD_ENV)
     except (subprocess.TimeoutExpired, OSError):
         return None
     if done.returncode != 0:

@@ -200,16 +200,25 @@ def wait(seconds: float) -> None:
     time.sleep(seconds)
 
 
+DELIVERY_BUDGET_SECONDS = 300
+"""Time for all the sources of one delivery (review 2026-12-22, block 2): past it, the rest is not read and counts as
+unreachable (its claims go to an editor), so slow servers cannot hold up the run for every delivery."""
+
+
 def check_sources(article: dict, rules: SourceRules, fetcher: Callable[..., Page] = fetch,
-                  sleep: Callable[[float], None] | None = None) -> Report:
+                  sleep: Callable[[float], None] | None = None,
+                  clock: Callable[[], float] = time.monotonic) -> Report:
     sleep = sleep or (lambda seconds: wait(seconds))
     report = Report()
+    ends = clock() + DELIVERY_BUDGET_SECONDS
     source_notes = []
     for index, source in enumerate(article["sources"], start=1):
         url = source["url"]
         if on_domain(url, rules.excluded_domains):
             source_notes.append(f"- source {index}: excluded domain, not counted")
             continue
+        if url not in report.pages and clock() >= ends:
+            report.pages[url] = Page(url, url, 0, "", "", "unreachable")
         if url not in report.pages:
             report.pages[url], archived = read_source(url, fetcher, sleep, source.get("archive_url"))
             if archived:
