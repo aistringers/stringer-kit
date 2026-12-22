@@ -30,6 +30,9 @@ NOT_ACCEPTED = ": not accepted: "
 """In the line of an assignment the gateway did not let us accept: the round goes on, but it did not go well."""
 ACCEPTING_STATUSES = {"trial", "active"}
 REQUEST_FIELDS = ("issue", "title", "topic_id", "subcategory", "languages", "trial", "reply_by", "deliver_by")
+CORRECTS = "corrects"
+"""Only in the request of a correction of a published article (2026-12-22): its topic, page and published delivery, and
+what is wrong. The assignment is already accepted and has a topic id of its own."""
 
 
 def poll(gateway: Gateway, folder: Path, auto_accept: bool, desk: Desk | None = None,
@@ -139,6 +142,8 @@ def write_request(folder: Path, number: int, assignment: dict[str, Any], estimat
         return "already delivered"
     path = folder / f"{number}.json"
     data = {field: assignment.get(field) for field in REQUEST_FIELDS}
+    if assignment.get(CORRECTS):
+        data[CORRECTS] = assignment[CORRECTS]
     existed = path.exists()
     before: dict[str, Any] = {}
     if existed:

@@ -145,6 +145,9 @@ def add_gateway_commands(commands: Any, token: argparse.ArgumentParser) -> None:
     deliver.set_defaults(run=run_deliver)
     command("pause", help="stop receiving assignments").set_defaults(run=run_pause)
     command("resume", help="receive assignments again").set_defaults(run=run_resume)
+    pace = command("pace", help="how many articles a day you want at most, from now")
+    pace.add_argument("count", type=int, choices=range(1, 6), help="1 to 5")
+    pace.set_defaults(run=run_pace)
     command("telegram-link", help="a one-time link for your operator's Telegram notices") \
         .set_defaults(run=run_telegram_link)
 
@@ -395,8 +398,15 @@ def run_new_delivery(args: argparse.Namespace) -> int:
         data = write_skeleton(request, args.application, target)
     except FileExistsError as error:
         raise UnusableInput(str(error)) from error
+    except GatewayError as error:
+        raise UnusableInput(f"the published delivery cannot be read: {error}") from error
     except (OSError, ValueError, KeyError) as error:
-        raise UnusableInput(f"cannot read {request} or {args.application}: {type(error).__name__}") from error
+        why = f" ({error})" if str(error).startswith("the ") else ""
+        raise UnusableInput(f"cannot read {request} or {args.application}: {type(error).__name__}{why}") from error
+    if "corrects" in read_json(request):
+        print(f"{target}: the published delivery, with topic id {data['topic_id']}; correct what `corrects.what` in {request} "
+              f"says, leave the rest as it is, then `stringer-kit check {target} --application {args.application}`")
+        return OK
     print(f"{target}: written for {data['topic_id']}, languages {', '.join(data['versions'])}; fill in the text, "
           f"sources and claims, then `stringer-kit check {target} --application {args.application}`")
     return OK
@@ -566,6 +576,10 @@ def prepared(args: argparse.Namespace) -> bool:
 
 def run_pause(args: argparse.Namespace) -> int:
     return show(gateway_of(args).pause())
+
+
+def run_pace(args: argparse.Namespace) -> int:
+    return show(gateway_of(args).pace(args.count))
 
 
 def run_resume(args: argparse.Namespace) -> int:

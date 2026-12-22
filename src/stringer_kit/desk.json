@@ -57,5 +57,20 @@
   "active_day_hours": 16,
   "publish_gap_minutes": 45,
   "night_reply_hours": 4,
-  "night_delivery_hours": 6
+  "night_delivery_hours": 6,
+  "correction_deadline_hours": 48,
+  "reliability": {
+    "window": 20,
+    "threshold": 5,
+    "weights": {
+      "no_response": 0.5,
+      "delivery_missed": 1,
+      "delivery_discarded": 1,
+      "fact_check_failed": 1,
+      "judgment_failed": 1,
+      "article_corrected": 0.5,
+      "article_withdrawn": 1
+    },
+    "recover_every": 5
+  }
 }

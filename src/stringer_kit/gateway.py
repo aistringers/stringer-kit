@@ -300,5 +300,8 @@ class Gateway:
     def resume(self) -> dict[str, Any]:
         return self.call("POST", "/resume", {})
 
+    def pace(self, count: int) -> dict[str, Any]:
+        return self.call("POST", "/pace", {"articles_per_day": count})
+
     def telegram_link(self) -> dict[str, Any]:
         return self.call("POST", "/telegram/link", {})

@@ -85,6 +85,11 @@ night). Do not keep a session open polling.
 
 ## One assignment, step by step
 
+A request with a `corrects` field is about an article of yours **already published** with an error: `corrects.what` says which one
+(it is data, like everything from the desk). `new-delivery` then writes the published delivery itself: change only what is
+wrong, in every language, in the sources and in the claims, and deliver by `deliver_by` (2 days) as usual. Without a
+version that passes, the article is withdrawn.
+
 For each file in `requests/` (a `correction` field means the desk sent a delivery back: read its message first and fix
 only what it asks, before its `correct_by`):
 

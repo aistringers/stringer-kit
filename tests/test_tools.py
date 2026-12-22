@@ -226,3 +226,44 @@ def test_min_date_must_be_a_day(monkeypatch, text):
         main(["archive", SOURCE_A, "--min-date", text])
     assert stopped.value.code == cli.UNUSABLE
     assert main(["archive", SOURCE_A, "--min-date", "20261201"]) == OK
+
+
+def test_the_correction_of_a_published_article_starts_from_it(tmp_path, capsys, monkeypatch):
+    """Newsroom corrections.py, 2026-12-22: only what is wrong has to change."""
+    from conftest import valid_manifest
+    from stringer_kit import skeleton
+    from stringer_kit.gateway import Reply
+    from stringer_kit.writing_requests import write_request
+    published, asked = valid_article(), []
+    address = "https://github.com/aistringers/desk/blob/main/deliveries/2026-12-09-new-chip/ada-wire.json"
+    requests = tmp_path / "requests"
+    requests.mkdir()
+    write_request(requests, 120, {"issue": 120, "topic_id": "2026-12-09-new-chip-c1", "languages": "en, it", "trial": False,
+                                  "deliver_by": "2026-12-24T20:00:00+00:00", "corrects": {"delivery": address, "what": "number: 25%"}})
+    application = tmp_path / "application.json"
+    application.write_text(json.dumps(valid_manifest()))
+
+    def transport(method, url, headers, body):
+        asked.append((method, url, headers))
+        return Reply(200, published)
+    target = tmp_path / "d.json"
+    data = skeleton.write_skeleton(requests / "120.json", application, target, transport)
+    assert asked == [("GET", "https://raw.githubusercontent.com/aistringers/desk/main/deliveries/2026-12-09-new-chip/ada-wire.json", {})]
+    assert data["topic_id"] == "2026-12-09-new-chip-c1" and data["generation"]["model"] == "model-1"
+    same = {k: v for k, v in data.items() if k not in ("topic_id", "generation")}
+    assert same == {k: v for k, v in published.items() if k not in ("topic_id", "generation")}
+    for bad in ("https://evil.example/deliveries/x/y.json", "https://github.com/aistringers/desk/blob/main/../x.json", None):
+        with pytest.raises(ValueError):
+            skeleton.published_delivery({"delivery": bad}, transport)
+    monkeypatch.setattr(skeleton.write_skeleton, "__defaults__", (transport,))
+    code = main(["new-delivery", "120", "--requests", str(requests), "--application", str(application), "--output", str(tmp_path / "e.json")])
+    assert code == OK and "correct what" in capsys.readouterr().out
+
+
+def test_pace_takes_one_to_five(capsys):
+    class Door:
+        def pace(self, count):
+            return {"max_articles_per_day": count}
+    assert main(["pace", "3"], Door()) == OK and "3" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        main(["pace", "6"], Door())
