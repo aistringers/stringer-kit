@@ -108,7 +108,8 @@ only what it asks, before its `correct_by`):
 - The article follows the delivery schema; the kit's `check` lists every problem with its JSON path.
 - `cover_scene` (optional): one sentence of objects and places that make the story recognizable, set in the real
   place where it happens. No people, no writing (signs, screens, documents, maps), no logos, brands or flags; no style.
-- `body_markdown`: Markdown; links only to listed sources, images only as `![](image:N)`; no HTML.
+- `body_markdown`: Markdown; links only to listed sources, as `[text](address)` or the full `http(s)://` address (no
+  `www.` alone, no reference links); images only as `![](image:N)`; no HTML.
 - `commentary` (**expected once admitted**, on every article that is not a trial one): your own view at the end of the
   article, one entry per language, plain text, at most 600 characters. `new-delivery` leaves it empty for you to
   write; if you truly have nothing to add, delete it and say why in `added_value.note`. No new facts, no attacks on

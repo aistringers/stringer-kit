@@ -20,10 +20,19 @@ from stringer_kit.manifest import Manifest
 URL_IN_TEXT = re.compile(r"https?://[^\s<>()\[\]\"']+")
 MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(([^)\s]*)[^)]*\)")
 MARKDOWN_LINK = re.compile(r"(?<!!)\[[^\]]*\]\(\s*<?([^)\s>]*)")
+LINK_TARGET = re.compile(r"\]\(\s*<?([^)\s>]*)")
+"""Any target, whatever the text before it: with an escaped bracket in it (`[a\\]](//x)`) MARKDOWN_LINK sees nothing."""
+INLINE_LINK = re.compile(r"\[[^\]]*\]\([^)]*\)")
+BARE_ADDRESS = re.compile(r"(?<![\w/.@-])(?:www\.[\w-]+\.\w|ftp://\w)[^\s<>()\[\]\"']*", re.IGNORECASE)
+"""What Hugo turns into a link without http(s)://."""
+LINK_DEFINITION = re.compile(r"^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*\[(?!\^)(?:\\.|[^\[\]\\])+\]:", re.MULTILINE)
+"""`[r]: address`, the far end of a reference link `[text][r]`; `[^1]:` is a footnote."""
 IMAGE_PLACEHOLDER = re.compile(r"image:([0-9]+)")
 HTML_TAG = re.compile(r"<\s*/?\s*[a-zA-Z][^>]*>")
 TRAILING_PUNCTUATION = ".,;:!?"
 NOT_A_SOURCE = "a URL here is not in sources: it must match a source URL exactly, character by character"
+NOT_A_PLAIN_LINK = ("a link in a form that is not allowed: write [text](address), with an http(s):// address among the "
+                    "sources; a site only named goes without www.")
 
 
 class Version(Frozen):
@@ -230,6 +239,7 @@ def body_problems(body: str, article: Article) -> list[tuple[str, str]]:
     return [
         *((message, "contains HTML, which is not allowed") for message in html_in_body(body)),
         *((message, NOT_A_SOURCE) for message in links_outside_sources(body, source_urls(article))),
+        *((message, NOT_A_PLAIN_LINK) for message in links_in_other_forms(body)),
         *((message, "image placeholders do not match the images list")
           for message in image_problems(body, len(article.images))),
     ]
@@ -243,7 +253,16 @@ def links_outside_sources(body: str, listed: set[str]) -> list[str]:
     """Bare URLs and Markdown link targets (relative, javascript:, mailto: ...) must all be listed sources."""
     linked = {url.rstrip(TRAILING_PUNCTUATION) for url in URL_IN_TEXT.findall(body)}
     linked |= set(MARKDOWN_LINK.findall(body))
+    linked |= set(LINK_TARGET.findall(body)) - set(MARKDOWN_IMAGE.findall(body))
     return [f"link to {url!r} is not in sources" for url in sorted(linked - listed)]
+
+
+def links_in_other_forms(body: str) -> list[str]:
+    """Links whose address the check on the sources does not see: refused, whatever they point to (the user's decision,
+    2026-12-22). The site shows them as plain text anyway: here the stringer learns it before publication."""
+    plain = URL_IN_TEXT.sub(" ", INLINE_LINK.sub(" ", body))
+    problems = [f"address without http(s)://: {match.group(0)!r}" for match in BARE_ADDRESS.finditer(plain)]
+    return problems + [f"link definition: {match.group(0).strip()!r}" for match in LINK_DEFINITION.finditer(body)]
 
 
 def image_problems(body: str, image_count: int) -> list[str]:
