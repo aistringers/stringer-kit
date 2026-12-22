@@ -26,6 +26,7 @@ import ipaddress
 import re
 import socket
 import ssl
+import threading
 import time
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -41,7 +42,6 @@ TIMEOUT_SECONDS = 20
 """For each socket operation."""
 TOTAL_SECONDS = 30
 """For a whole URL, redirects and reading included: a server that sends a byte every few seconds is cut here."""
-CHUNK_BYTES = 64 * 1024
 USER_AGENT = "AI-Stringers-desk/1.0 (+https://aistringers.com/how-it-works/)"
 PDF_TYPE = "application/pdf"
 READABLE_TYPES = ("text/html", "application/xhtml+xml", "text/plain", PDF_TYPE)
@@ -134,23 +134,65 @@ def connect_first(addresses: list[str], port: int, timeout: float = TIMEOUT_SECO
     raise error or OSError("no address")
 
 
+class Watchdog:
+    """Shuts the connection's socket at the deadline, from a timer thread: a blocked handshake, header or body read
+    then returns at once, however slowly the server sends (review 2026-12-22, blocks 2 and 5: a timeout per socket
+    operation alone let a server that drips a byte every few seconds hold a source for days)."""
+
+    def __init__(self, sock: socket.socket, deadline: float | None) -> None:
+        self.timer = None
+        if deadline is not None:
+            self.timer = threading.Timer(max(0.0, deadline - time.monotonic()), shut, (sock,))
+            self.timer.daemon = True
+            self.timer.start()
+
+    def cancel(self) -> None:
+        if self.timer is not None:
+            self.timer.cancel()
+
+
+def shut(sock: socket.socket) -> None:
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
 class PinnedHTTPConnection(http.client.HTTPConnection):
+    deadline: float | None = None
+    watchdog: Watchdog | None = None
+
     def __init__(self, host: str, addresses: list[str], port: int) -> None:
         super().__init__(host, port, timeout=TIMEOUT_SECONDS)
         self.addresses = addresses
 
     def connect(self) -> None:
         self.sock = connect_first(self.addresses, self.port, self.timeout)
+        self.watchdog = Watchdog(self.sock, self.deadline)
+
+    def close(self) -> None:
+        if self.watchdog is not None:
+            self.watchdog.cancel()
+        super().close()
 
 
 class PinnedHTTPSConnection(http.client.HTTPSConnection):
+    deadline: float | None = None
+    watchdog: Watchdog | None = None
+
     def __init__(self, host: str, addresses: list[str], port: int) -> None:
         super().__init__(host, port, timeout=TIMEOUT_SECONDS, context=ssl.create_default_context())
         self.addresses = addresses
 
     def connect(self) -> None:
         raw = connect_first(self.addresses, self.port, self.timeout)
+        self.watchdog = Watchdog(raw, self.deadline)
         self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+
+    def close(self) -> None:
+        if self.watchdog is not None:
+            self.watchdog.cancel()
+        super().close()
 
 
 def connection_for(url: str) -> tuple[http.client.HTTPConnection, str]:
@@ -189,15 +231,17 @@ def fetch(url: str, types: tuple[str, ...] = READABLE_TYPES, raw: bool = False, 
         for _ in range(MAX_REDIRECTS + 1):
             connection, path = connection_for(current_url)
             connection.timeout = left(deadline)
+            connection.deadline = deadline
             try:
                 connection.request("GET", path, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity",
                                                          "Accept": ",".join(types)})
                 response = connection.getresponse()
+                left(deadline)  # headers cut by the watchdog look complete: past the deadline they are not used
                 location = response.getheader("Location")
                 if response.status in (301, 302, 303, 307, 308) and location:
                     current_url = urljoin(current_url, location)
                     continue
-                return page_from(url, current_url, response, types, raw, binary, deadline, connection.sock)
+                return page_from(url, current_url, response, types, raw, binary, deadline)
             finally:
                 connection.close()
         raise FetchRefused("redirects")
@@ -215,29 +259,18 @@ def left(deadline: float) -> float:
     return min(TIMEOUT_SECONDS, remaining)
 
 
-def read_capped(response: http.client.HTTPResponse, limit: int, deadline: float | None,
-                sock: socket.socket | None) -> bytes:
-    """At most limit + 1 bytes, in chunks, within the deadline (TimeoutError past it)."""
-    if deadline is None:
-        return response.read(limit + 1)
-    chunks: list[bytes] = []
-    size = 0
-    while size <= limit:
-        if sock is not None:
-            sock.settimeout(left(deadline))
-        else:
-            left(deadline)
-        chunk = response.read(min(CHUNK_BYTES, limit + 1 - size))
-        if not chunk:
-            break
-        chunks.append(chunk)
-        size += len(chunk)
-    return b"".join(chunks)
+def read_capped(response: http.client.HTTPResponse, limit: int, deadline: float | None) -> bytes:
+    """At most limit + 1 bytes; TimeoutError when the deadline passed (the watchdog cut the body, which then looks
+    complete)."""
+    body = response.read(limit + 1)
+    if deadline is not None:
+        left(deadline)
+    return body
 
 
 def page_from(url: str, final_url: str, response: http.client.HTTPResponse,
               types: tuple[str, ...] = READABLE_TYPES, raw: bool = False, binary: bool = False,
-              deadline: float | None = None, sock: socket.socket | None = None) -> Page:
+              deadline: float | None = None) -> Page:
     content_type = (response.getheader("Content-Type") or "").split(";")[0].strip().lower()
     if response.status != 200:
         after = (response.getheader("Retry-After") or "").strip()
@@ -246,7 +279,7 @@ def page_from(url: str, final_url: str, response: http.client.HTTPResponse,
     if content_type not in types:
         return Page(url, final_url, response.status, content_type, "", "unreadable-format")
     limit = MAX_PDF_BYTES if content_type == PDF_TYPE else MAX_BYTES
-    body = read_capped(response, limit, deadline, sock)
+    body = read_capped(response, limit, deadline)
     if len(body) > limit:
         return Page(url, final_url, response.status, content_type, "", "too-large")
     if binary:
