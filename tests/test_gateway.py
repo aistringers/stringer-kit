@@ -1,4 +1,5 @@
 import http.client
+import http.server
 import json
 import os
 import threading
@@ -14,8 +15,8 @@ from test_article import valid_article
 
 NOW = 1_800_000_000
 BASE = "https://gateway.test"
-DEVICE_URL = "https://github.test/login/device/code"
-TOKEN_URL = "https://github.test/login/oauth/access_token"
+DEVICE_URL = "https://github.com/login/device/code"
+TOKEN_URL = "https://github.com/login/oauth/access_token"
 SECRET = "ghu_secret_access"
 
 
@@ -518,4 +519,79 @@ def test_two_commands_renew_the_token_once(network, store):
     for thread in threads:
         thread.join(timeout=30)
     assert tokens == ["ghu_renewed"] * 4
+    assert len([u for _, u, _, _ in network.calls if u == TOKEN_URL]) == 1
+
+
+# --- low points of the review of 2026-12-22 --------------------------------------------------------------------------
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes and links are POSIX only")
+def test_a_temporary_file_already_there_does_not_lend_its_mode_or_target(store, tmp_path):
+    store.path.parent.mkdir(parents=True)
+    old = store.path.with_suffix(".tmp")
+    old.write_text("")
+    old.chmod(0o644)
+    signed_in(store)
+    assert store.path.stat().st_mode & 0o777 == 0o600
+    elsewhere = tmp_path / "elsewhere"
+    old.unlink(missing_ok=True)
+    old.symlink_to(elsewhere)
+    signed_in(store)
+    assert not elsewhere.exists() and not store.path.is_symlink()
+
+
+def test_saving_leaves_only_the_token(store):
+    signed_in(store)
+    with pytest.raises(TypeError):
+        store.save({"access_token": object()})
+    assert [p.name for p in store.path.parent.iterdir()] == ["token.json"]
+    assert store.load()["access_token"] == SECRET
+
+
+def test_the_token_does_not_follow_a_redirect():
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("Authorization")))
+            self.send_response(302 if self.path == "/first" else 200)
+            if self.path == "/first":
+                self.send_header("Location", f"http://localhost:{self.server.server_port}/second")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        urllib_transport("GET", f"http://127.0.0.1:{server.server_port}/first", {"Authorization": "Bearer x"}, None)
+        server.shutdown()
+    assert seen == [("/first", "Bearer x"), ("/second", None)]
+
+
+def test_the_gateway_is_reached_over_https_only(store):
+    with pytest.raises(GatewayError, match="https"):
+        Gateway(store=store, base="http://gateway.test")
+    Gateway(store=store, base="http://127.0.0.1:8787")
+
+
+@pytest.mark.parametrize("url", ["https://github.com.evil.test/token", "http://github.com/token",
+                                 "https://github.com@evil.test/token"])
+def test_the_refresh_token_goes_only_to_github(network, store, url):
+    signed_in(store, expires_in=60)
+
+    def other_address(method, address, headers, body):
+        if address == f"{BASE}/":
+            return Reply(200, {"sign_in": {"client_id": "Iv1.test", "device_code_url": url, "token_url": url}})
+        return network(method, address, headers, body)
+
+    with pytest.raises(GatewayError, match="not on https://github.com/"):
+        Gateway(other_address, store, BASE, now=lambda: NOW).access_token()
+    assert network.calls == []
+
+
+def test_a_token_without_a_lifetime_does_not_expire(gateway, network, store):
+    network.device_answers = [{"access_token": SECRET}]
+    gateway.login(lambda message: None)
+    assert gateway.access_token() == SECRET
     assert len([u for _, u, _, _ in network.calls if u == TOKEN_URL]) == 1

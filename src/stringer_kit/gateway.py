@@ -19,6 +19,7 @@ import contextlib
 import http.client
 import json
 import os
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -78,7 +79,11 @@ Transport = Callable[[str, str, dict[str, str], bytes | None], Reply]
 
 
 def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes | None) -> Reply:
-    request = urllib.request.Request(url, method=method, data=body, headers={"User-Agent": USER_AGENT, **headers})
+    sent = {"User-Agent": USER_AGENT, **headers}
+    authorization = sent.pop("Authorization", None)
+    request = urllib.request.Request(url, method=method, data=body, headers=sent)
+    if authorization:  # never sent again to the address of a redirect, which may be another host (review 2026-12-22)
+        request.add_unredirected_header("Authorization", authorization)
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             return Reply(response.status, parse(response.read()))
@@ -118,11 +123,20 @@ class TokenStore:
 
     def save(self, token: dict[str, Any]) -> None:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(".tmp")
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(token, handle)
-        os.replace(temporary, self.path)
+        # A new file every time, 600 from the start: one left there, or a link, would keep its own mode or target.
+        descriptor, temporary = tempfile.mkstemp(dir=self.path.parent, prefix=f"{self.path.stem}-", suffix=".tmp")
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                json.dump(token, handle)
+            os.replace(temporary, self.path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
+
+    def open_to_others(self) -> bool:
+        """Whether other users of this machine may read the token (a file written by hand; POSIX only)."""
+        return os.name == "posix" and self.path.exists() and bool(self.path.stat().st_mode & 0o077)
 
     @contextlib.contextmanager
     def lock(self) -> Iterator[None]:
@@ -153,11 +167,20 @@ def lock_file(descriptor: int) -> None:
 
 
 def with_expiry(token: dict[str, Any], issued_at: int) -> dict[str, Any]:
-    """The token GitHub gives, with its lifetimes turned into expiry times."""
+    """The token GitHub gives, with its lifetimes turned into expiry times; None when GitHub gives no lifetime, which
+    means that it does not expire."""
     kept = {k: token[k] for k in ("access_token", "refresh_token") if k in token}
-    kept["expires_at"] = issued_at + int(token.get("expires_in", 0))
-    kept["refresh_token_expires_at"] = issued_at + int(token.get("refresh_token_expires_in", 0))
+    for lifetime, expiry in (("expires_in", "expires_at"), ("refresh_token_expires_in", "refresh_token_expires_at")):
+        kept[expiry] = None if token.get(lifetime) is None else issued_at + int(token[lifetime])
     return kept
+
+
+def checked_base(url: str) -> str:
+    """The gateway's address: https, or this machine for a test; the token would travel in clear otherwise."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" and parts.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise GatewayError("the gateway's address (AISTRINGERS_GATEWAY) must start with https://")
+    return url.rstrip("/")
 
 
 class Gateway:
@@ -167,7 +190,7 @@ class Gateway:
         self.transport = transport
         self.oidc = oidc
         self.store = store or TokenStore()
-        self.base = base.rstrip("/")
+        self.base = checked_base(base)
         self.now = now
         self.sleep = sleep
 
@@ -181,6 +204,8 @@ class Gateway:
         return info
 
     def github_form(self, url: str, fields: dict[str, str]) -> dict[str, Any]:
+        if not url.startswith("https://github.com/"):  # the address comes from the gateway, the refresh token goes there
+            raise GatewayError("the gateway gave a sign-in address that is not on https://github.com/")
         body = urllib.parse.urlencode(fields).encode("ascii")
         headers = {"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}
         reply = self.transport("POST", url, headers, body)
@@ -222,10 +247,11 @@ class Gateway:
             return token["access_token"] if self.fresh(token) else self.renewed(token)
 
     def fresh(self, token: dict[str, Any]) -> bool:
-        return token["expires_at"] - self.now() > RENEW_BEFORE_SECONDS
+        return token["expires_at"] is None or token["expires_at"] - self.now() > RENEW_BEFORE_SECONDS
 
     def renewed(self, token: dict[str, Any]) -> str:
-        if token.get("refresh_token_expires_at", 0) <= self.now() or not token.get("refresh_token"):
+        until = token.get("refresh_token_expires_at", 0)
+        if not token.get("refresh_token") or (until is not None and until <= self.now()):
             raise GatewayError("the sign-in has expired: run `stringer-kit login`")
         return self.renew(token["refresh_token"])
 
