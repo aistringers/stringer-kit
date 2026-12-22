@@ -121,6 +121,8 @@ class Report:
     notes: dict[str, str] = field(default_factory=dict)
     """Claim id -> SOURCE_NOT_READ or EXCERPT_NOT_FOUND: no reason to discard, the model and an editor decide."""
     via_archive: set[str] = field(default_factory=set)
+    landing: dict[str, str] = field(default_factory=dict)
+    """URL -> where it landed after redirects, when that is another address (not for archive copies)."""
 
     @property
     def passed(self) -> bool:
@@ -190,7 +192,11 @@ def raw_copy(address: str, url: str) -> str | None:
 
 def read_copy(url: str, address: str, fetcher: Callable[..., Page]) -> Page | None:
     copy = as_read(fetcher(address))
-    if copy.problem is None and copy.text and ARCHIVED_AT.match(copy.final_url):
+    archived = ARCHIVED_AT.match(copy.final_url or "")
+    # A copy of a redirect is a copy of another page (review 2026-12-22, block 2): it must stay on the source's site.
+    if archived and site_of(copy.final_url[archived.end():]) != site_of(url):
+        return None
+    if copy.problem is None and copy.text and archived:
         return Page(url, copy.final_url, copy.status, copy.content_type, copy.text, None, published=copy.published)
     return None
 
@@ -224,7 +230,16 @@ def check_sources(article: dict, rules: SourceRules, fetcher: Callable[..., Page
             if archived:
                 report.via_archive.add(url)
         page = report.pages[url]
-        if on_domain(url, rules.context_only_domains):
+        # Redirects count where they land (review 2026-12-22, block 2): a shortener to an excluded or context-only
+        # site, or two shorteners to one publisher, must not count as independent sources.
+        landed = page.final_url if page.problem is None and url not in report.via_archive else url
+        if landed and landed != url:
+            report.landing[url] = landed
+            if on_domain(landed, rules.excluded_domains):
+                source_notes.append(f"- source {index}: redirects to an excluded domain, not counted")
+                continue
+        if on_domain(url, rules.context_only_domains) or on_domain(report.landing.get(url, url),
+                                                                   rules.context_only_domains):
             source_notes.append(f"- source {index}: context only, not counted")
         elif page.problem is None:
             report.counted.append(url)
@@ -234,7 +249,7 @@ def check_sources(article: dict, rules: SourceRules, fetcher: Callable[..., Page
             report.unread[url] = problem_text(page)
     claim_reasons = [reason for claim in article["key_claims"] if (reason := claim_problem(claim, report))]
     # A source the desk could not read still counts for independence: its claims go to an editor anyway.
-    report.publishers = independent_publishers(article["sources"], report.counted + list(report.unread))
+    report.publishers = independent_publishers(article["sources"], report.counted + list(report.unread), report.landing)
     independence = [] if report.publishers >= rules.min_independent_publishers else [
         f"- fewer than {rules.min_independent_publishers} independent publishers among the sources that count"]
     if claim_reasons or independence:
@@ -252,19 +267,27 @@ def claim_problem(claim: dict, report: Report) -> str | None:
             report.notes[claim_id] = SOURCE_NOT_READ
             return None
         return f"- claim {claim_id}: no source that counts"
+    if unread:
+        # A source the desk could not read, even next to one it read (review 2026-12-22, block 2): the judge may see
+        # only part of what backs the claim, so it is never sent back nor discarded for it.
+        report.notes[claim_id] = SOURCE_NOT_READ
+        return None
     excerpt = claim.get("evidence_excerpt")
     if excerpt and not excerpt_found(excerpt, [report.pages[url].text for url in counting]):
-        report.notes[claim_id] = SOURCE_NOT_READ if unread else EXCERPT_NOT_FOUND
+        report.notes[claim_id] = EXCERPT_NOT_FOUND
     return None
 
 
-def independent_publishers(sources: list[dict], counted: list[str]) -> int:
-    """Groups of counting sources sharing a site or a declared publisher name count once."""
+def independent_publishers(sources: list[dict], counted: list[str], landing: dict[str, str] | None = None) -> int:
+    """Groups of counting sources sharing a site (where they land, after redirects) or a declared publisher name
+    count once."""
+    landing = landing or {}
     groups: list[set[str]] = []
     for source in sources:
         if source["url"] not in counted:
             continue
-        keys = {f"site:{site_of(source['url'])}", f"name:{normalized(source['publisher'])}"}
+        keys = {f"site:{site_of(source['url'])}", f"site:{site_of(landing.get(source['url'], source['url']))}",
+                f"name:{normalized(source['publisher'])}"}
         joined = [group for group in groups if group & keys]
         merged = keys.union(*joined)
         groups = [group for group in groups if group not in joined] + [merged]
