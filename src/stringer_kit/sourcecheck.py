@@ -63,7 +63,7 @@ SCRIPT_ONLY = re.compile(r"\b(enable|turn on|activate|allow) javascript\b|\bjava
                          # "A required part of this site couldn't load. This may be due to a browser extension...").
                          r"|\brequired part of this (site|page) (could ?n[o'’]t|could not|failed to) load\b"
                          r"|\b(browser extension|ad ?blocker)s?,? network issues\b"
-                         r"|\b(please )?(disable|turn off) (your )?ad ?blocker\b"
+                         r"|\b(please )?(disable|turn off) (your |any |all )?ad ?blockers?\b"
                          r"|\bsomething went wrong\b.{0,80}\b(reload|refresh|try again)\b", re.IGNORECASE | re.DOTALL)
 SCRIPT_ONLY_MAX_CHARS = 600
 SOURCE_NOT_READ = "source_not_read"

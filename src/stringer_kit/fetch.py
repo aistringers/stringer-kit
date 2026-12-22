@@ -283,19 +283,37 @@ UNREADABLE_SHARE = 0.02
 """A text with more than this share of replacement or control characters is not text (binary or wrongly decoded)."""
 
 
+ENCODED = ("gzip", "x-gzip", "deflate")
+REFUSED_ENCODINGS = ("br", "zstd", "compress", "x-compress")
+NOT_TEXT = re.compile("[\x00-\x08\x0b\x0e-\x1f]")
+
+
 def decoded_body(body: bytes, encoding: str | None, limit: int) -> bytes:
     """The body without its content encoding (2026-12-22, desk#94: some servers send gzip although we ask for
     `identity`). gzip and deflate are opened with a cap on the bytes they give (a compression bomb stops at `limit`);
-    any other encoding, or a broken stream, is not read. gzip bytes without the header are opened too."""
-    name = (encoding or "").strip().lower()
-    if name in ("", "identity") and not body.startswith(GZIP_MAGIC):
-        return body
-    if name in ("", "identity", "gzip", "x-gzip"):
-        wbits = 16 + zlib.MAX_WBITS
-    elif name == "deflate":
-        wbits = zlib.MAX_WBITS if body[:1] == b"\x78" else -zlib.MAX_WBITS
-    else:
+    br, zstd and compress, two different encodings, or a broken stream, are not read. gzip bytes without the header are
+    opened too; any other value (`none`, `UTF-8`: misconfigured servers) is read as it is, and legible() decides."""
+    names = []
+    for name in (encoding or "").lower().split(","):
+        name = name.strip()
+        if name and name not in ("identity", "none") and name not in names:
+            names.append(name)
+    if any(name in REFUSED_ENCODINGS for name in names) or len([n for n in names if n in ENCODED]) > 1:
         raise FetchRefused("unreadable-format")
+    known = next((name for name in names if name in ENCODED), None)
+    if known is None and not body.startswith(GZIP_MAGIC):
+        return body
+    if known in (None, "gzip", "x-gzip"):
+        return inflate(body, 16 + zlib.MAX_WBITS, limit)
+    try:
+        return inflate(body, zlib.MAX_WBITS, limit)  # zlib-wrapped, as the standard says
+    except FetchRefused as refused:
+        if refused.problem == "too-large":
+            raise
+        return inflate(body, -zlib.MAX_WBITS, limit)  # raw deflate, as some servers send
+
+
+def inflate(body: bytes, wbits: int, limit: int) -> bytes:
     inflater = zlib.decompressobj(wbits)
     try:
         opened = inflater.decompress(body, limit + 1)
@@ -303,18 +321,27 @@ def decoded_body(body: bytes, encoding: str | None, limit: int) -> bytes:
         raise FetchRefused("unreadable-format") from error
     if len(opened) > limit or inflater.unconsumed_tail:
         raise FetchRefused("too-large")
-    if not inflater.eof:
-        raise FetchRefused("unreadable-format")  # cut short
+    if not inflater.eof or inflater.unused_data.strip(b"\x00"):
+        raise FetchRefused("unreadable-format")  # cut short, or more gzip members than we read
     return opened
 
 
 def legible(text: str) -> bool:
-    """False for text that is mostly not text: replacement characters (bytes the charset could not decode) or
-    control characters beyond the usual white space."""
-    if not text:
-        return True
-    bad = sum(1 for c in text if c == "\ufffd" or (ord(c) < 32 and c not in "\t\n\r\f"))
-    return bad <= UNREADABLE_SHARE * len(text)
+    """False for text with more than UNREADABLE_SHARE of control characters beyond the usual white space: binary
+    taken as text. Replacement characters do not count (decode_text has tried the other charset already)."""
+    return not text or len(NOT_TEXT.findall(text)) <= UNREADABLE_SHARE * len(text)
+
+
+def decode_text(body: bytes, charset: str | None) -> str:
+    """The body as text: the declared charset, else UTF-8; when that leaves many replacement characters (a Latin-1 or
+    cp1252 page with no or a wrong charset: one per accented letter or curly quote), cp1252 instead."""
+    try:
+        text = body.decode(charset or "utf-8", errors="replace")
+    except LookupError:
+        text = body.decode("utf-8", errors="replace")
+    if text.count("\ufffd") > UNREADABLE_SHARE * max(len(text), 1):
+        text = body.decode("cp1252", errors="replace")
+    return text
 
 
 def page_from(url: str, final_url: str, response: http.client.HTTPResponse,
@@ -342,11 +369,7 @@ def page_from(url: str, final_url: str, response: http.client.HTTPResponse,
         if text is None:
             return Page(url, final_url, response.status, content_type, "", "unreadable-format")
         return Page(url, final_url, response.status, content_type, text[:MAX_TEXT_CHARS], None)
-    charset = response.headers.get_content_charset() or "utf-8"
-    try:
-        decoded = body.decode(charset, errors="replace")
-    except LookupError:
-        decoded = body.decode("utf-8", errors="replace")
+    decoded = decode_text(body, response.headers.get_content_charset())
     if not legible(decoded):
         # Never taken as the page's text (2026-12-22, desk#94: gzip bytes read as text made the excerpts unfindable).
         return Page(url, final_url, response.status, content_type, "", "unreadable-format")
