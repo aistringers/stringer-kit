@@ -47,8 +47,23 @@ def kit_command() -> str:
     return shlex.join(words) if os.name == "posix" else " ".join(words)
 
 
-def filled(text: str, workdir: Path, kit: str, token_file: Path) -> str:
-    return text.replace("<WORKDIR>", str(workdir)).replace("<KIT>", kit).replace("<TOKEN_FILE>", str(token_file))
+def in_double_quotes(path: Path) -> str:
+    """The path as poll-cron.sh needs it, between double quotes: a `$` or a backtick in it must not be run."""
+    return re.sub(r'([\\"$`])', r"\\\1", str(path)) if os.name == "posix" else str(path)
+
+
+def in_crontab(path: Path) -> str:
+    """The path as a word of a crontab line, where cron also reads `%` as a new line."""
+    return shlex.quote(str(path)).replace("%", r"\%") if os.name == "posix" else str(path)
+
+
+PATH_IN = {"poll-cron.sh": in_double_quotes, "crontab.txt": in_crontab}
+"""How a path is written in each example; as it is in the others."""
+
+
+def filled(name: str, text: str, workdir: Path, kit: str, token_file: Path) -> str:
+    path_in = PATH_IN.get(name, str)
+    return text.replace("<WORKDIR>", path_in(workdir)).replace("<KIT>", kit).replace("<TOKEN_FILE>", path_in(token_file))
 
 
 def init(workdir: Path, token_file: Path, kit: str | None = None) -> list[str]:
@@ -62,11 +77,13 @@ def init(workdir: Path, token_file: Path, kit: str | None = None) -> list[str]:
     examples = resources.files("stringer_kit") / "examples"
     for name in EXAMPLES:
         target = workdir / name
-        if target.exists():
+        text = filled(name, examples.joinpath(name).read_text(encoding="utf-8"), workdir, kit, token_file)
+        try:
+            with target.open("x", encoding="utf-8", newline="\n") as handle:  # "x" never follows a link, even broken
+                handle.write(text)
+        except FileExistsError:
             lines.append(f"{target}: already there, kept")
             continue
-        target.write_text(filled(examples.joinpath(name).read_text(encoding="utf-8"), workdir, kit, token_file),
-                          encoding="utf-8")
         if name in EXECUTABLE:
             target.chmod(0o755)
         lines.append(f"{target}: written")
@@ -96,8 +113,11 @@ def doctor(workdir: Path, token_file: Path, gateway: Gateway, opener: Opener = o
     checks = [Check("kit", True, f"version {kit_version()}, command {kit_command()}")]
     try:
         token = gateway.store.load()
-        until = time.strftime("%Y-%m-%d", time.gmtime(token.get("refresh_token_expires_at", 0)))
-        checks.append(Check("sign-in", True, f"token file {token_file} found (renewal valid until {until})"))
+        expiry = token.get("refresh_token_expires_at", 0)
+        until = "with no end date" if expiry is None else f"until {time.strftime('%Y-%m-%d', time.gmtime(expiry))}"
+        checks.append(Check("sign-in", True, f"token file {token_file} found (renewal valid {until})"))
+        if gateway.store.open_to_others():
+            checks.append(Check("token file", False, f"other users can read it: chmod 600 {shlex.quote(str(token_file))}"))
         inbox = gateway.inbox()
         waiting = len(inbox.get("assignments", []))
         checks.append(Check("gateway", True, f"status {inbox.get('status')}, {waiting} assignment(s) in the inbox"))

@@ -117,3 +117,38 @@ def test_a_fresh_poll_log_that_ends_with_an_error_is_not_ok(tmp_path, last, ok):
     (tmp_path / "logs").mkdir()
     (tmp_path / "logs" / "poll.log").write_text(f"status: trial\n{last}\n" if last else "")
     assert poll_log_check(tmp_path, time.time()).ok is ok
+
+
+@pytest.mark.skipif(os.name != "posix", reason="runs the shell script")
+def test_paths_with_special_characters_are_not_run_by_the_shell(tmp_path):
+    work = tmp_path / 'a "b" $(touch pwned) `touch pwned` 100%'
+    init(work, work / "none.json", kit="echo")
+    subprocess.run([str(work / "poll-cron.sh")], check=True, cwd=tmp_path)
+    assert (work / "logs" / "poll.log").read_text().split(" --token-file ")[1].startswith(str(work / "none.json"))
+    line = (work / "crontab.txt").read_text().splitlines()[-1].removeprefix("*/20 * * * * ")
+    assert "%" not in line.replace("\\%", "")
+    (work / "logs" / "poll.log").unlink()
+    subprocess.run(["sh", "-c", line.replace("\\%", "%")], check=True, cwd=tmp_path)  # as cron passes it on
+    assert (work / "logs" / "poll.log").exists() and not (tmp_path / "pwned").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="links need no privilege on POSIX only")
+def test_init_does_not_write_through_a_broken_link(tmp_path):
+    work = tmp_path / "w"
+    work.mkdir()
+    (work / "AGENTS.md").symlink_to(tmp_path / "elsewhere")
+    assert any("AGENTS.md: already there, kept" in line for line in init(work, tmp_path / "t.json"))
+    assert not (tmp_path / "elsewhere").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX only")
+def test_doctor_reports_a_token_other_users_can_read(tmp_path):
+    store = signed_in(tmp_path)
+
+    def token_checks():
+        checks = doctor(tmp_path, store.path, FakeGateway(store), network, crontab=lambda: None)
+        return [check.ok for check in checks if check.name == "token file"]
+
+    assert token_checks() == []
+    store.path.chmod(0o644)
+    assert token_checks() == [False]
