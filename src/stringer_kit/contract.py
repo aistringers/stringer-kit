@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -78,6 +80,84 @@ def schema_reason(error: Any) -> str:
 def missing_fields(required: list[str], instance: Any) -> list[str]:
     """Names from our schema's `required`, never from the document."""
     return [name for name in required if not isinstance(instance, dict) or name not in instance]
+
+
+HIDDEN = "has invisible characters: write it again without them"
+MAX_DEPTH = 20
+"""Our documents go down five or six levels."""
+BLANKS = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0")
+"""Letters and marks that show nothing (fillers, joiners, Mongolian selectors, the empty Braille cell)."""
+VISIBLE_FORMAT = frozenset("\u0600\u0601\u0602\u0603\u0604\u0605\u06dd\u070f\u0890\u0891\u08e2\U000110bd\U000110cd")
+"""Format characters of Unicode that are seen: number signs of Arabic, Syriac and Kaithi."""
+KEYCAP = "\u20e3"
+
+
+def hidden_characters(text: str) -> list[str]:
+    """What a reader does not see and a model reads: text can be written with it (the tag characters, U+E0000, are a
+    whole alphabet). Everything of the kind is refused, not a list of known ones (the user, 2026-12-23). A variation
+    selector is allowed only where it does its work: one, right after a symbol (an emoji) or in a keycap."""
+    if text.isascii():
+        return [c for c in text if (c < " " and c not in "\t\n\r") or c == "\x7f"]
+    return [c for i, c in enumerate(text) if is_hidden(c) and not shows_an_emoji(text, i)]
+
+
+def is_hidden(char: str) -> bool:
+    if char in "\t\n\r" or char in VISIBLE_FORMAT:
+        return False
+    return (unicodedata.category(char) in ("Cc", "Cf", "Cs", "Co") or char in BLANKS or "\ufe00" <= char <= "\ufe0f"
+            or char == "\u2065" or "\ufff0" <= char <= "\ufff8"
+            or "\U000e0000" <= char <= "\U000e0fff")
+
+
+def shows_an_emoji(text: str, index: int) -> bool:
+    if text[index] not in "\ufe0e\ufe0f" or index == 0:
+        return False
+    before = text[index - 1]
+    if before in "0123456789#*":
+        return text[index + 1:index + 2] == KEYCAP
+    return (before == "\u2139" or "\U0001f3fb" <= before <= "\U0001f3ff"  # the "i" of information, the skin tones
+            or ord(before) > 0x7F and unicodedata.category(before) in ("So", "Sm", "Po", "Pd"))
+
+
+def without_hidden(text: str) -> str:
+    """For text copied from pages, which are full of soft hyphens. The comparison of the excerpts reads both sides the
+    same way (`shown`), so what is copied from here is found."""
+    return "".join(c if shows_an_emoji(text, i) else shown(c) for i, c in enumerate(text))
+
+
+def shown(char: str) -> str:
+    """The character; nothing for a hidden one, a space for a control character (a page break of a PDF parts two words)."""
+    if not is_hidden(char):
+        return char
+    return " " if unicodedata.category(char) == "Cc" else ""
+
+
+def every_value(data: Any) -> Iterator[tuple[tuple[Any, ...], Any]]:
+    """(path, value) of everything in a document, with no recursion: a hostile one can be nested thousands of times."""
+    waiting: list[tuple[tuple[Any, ...], Any]] = [((), data)]
+    while waiting:
+        path, value = waiting.pop()
+        yield path, value
+        if len(path) > MAX_DEPTH:
+            continue
+        items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+        waiting += reversed([((*path, key), item) for key, item in items])
+
+
+def too_deep(data: Any) -> list[Problem]:
+    """To ask before anything else: the schema and the models recurse, and an error there stopped the newsroom's run
+    at every try (review 2026-12-23)."""
+    deep = any(len(path) > MAX_DEPTH for path, _ in every_value(data))
+    return [Problem("(root)", "nested too deep", "lists and objects inside one another too many times")] if deep else []
+
+
+def hidden_text_problems(data: Any) -> list[Problem]:
+    """Every text of a document, addresses included, whatever its shape."""
+    problems = []
+    for path, value in every_value(data):
+        if isinstance(value, str) and (found := sorted({f"U+{ord(c):04X}" for c in hidden_characters(value)})):
+            problems.append(Problem(json_path(path), f"invisible characters: {', '.join(found[:5])}", HIDDEN))
+    return problems
 
 
 def json_path(parts: Any) -> str:

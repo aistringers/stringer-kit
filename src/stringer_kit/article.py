@@ -10,11 +10,12 @@ Only a delivery with no problems is turned into an `Article`.
 from __future__ import annotations
 
 import re
+from html import unescape
 from typing import Any, Literal
 
 from pydantic import AwareDatetime, Field, ValidationError
 
-from stringer_kit.contract import Frozen, Problem, Rejected, schema_problems
+from stringer_kit.contract import Frozen, Problem, Rejected, hidden_characters, hidden_text_problems, schema_problems, too_deep
 from stringer_kit.manifest import Manifest
 
 URL_IN_TEXT = re.compile(r"https?://[^\s<>()\[\]\"']+", re.IGNORECASE)
@@ -34,6 +35,9 @@ CODE = re.compile(r"^(`{3,}|~{3,})[^`\n]*\n.*?^\1[ \t]*$|(?<![\\`])`[^`\n]+`(?!`
 """A closed fence at the start of a line, or a span on one line: never a link on the site."""
 IMAGE_PLACEHOLDER = re.compile(r"image:([0-9]+)")
 HTML_TAG = re.compile(r"<\s*/?\s*[a-zA-Z][^>]*>")
+ENTITY = re.compile(r"&(?:#[0-9]{1,8}|#[xX][0-9a-fA-F]{1,8}|[A-Za-z][A-Za-z0-9]{1,40});")
+MAX_BODY = 15_000
+"""As in the schema."""
 TRAILING_PUNCTUATION = ".,;:!?"
 NOT_A_SOURCE = "a URL here is not in sources: it must match a source URL exactly, character by character"
 NOT_A_PLAIN_LINK = ("a link in a form that is not allowed: write [text](address), with an http(s):// address among the "
@@ -117,7 +121,9 @@ def validate_article(data: Any, application: Manifest | None = None) -> list[Pro
 
     Without the stringer's `application` the declared languages and model are not checked.
     """
-    problems = schema_problems("article", data)
+    if deep := too_deep(data):
+        return deep
+    problems = schema_problems("article", data) + hidden_text_problems(data)
     article = shaped_article(data)
     if article is None:
         return problems
@@ -235,6 +241,8 @@ def problems_in_bodies(article: Article) -> list[Problem]:
     problems = []
     for language, version in sorted(article.versions.items()):
         where = f"versions.{language}.body_markdown"
+        if len(version.body_markdown) > MAX_BODY:  # the schema says it; some of these checks take minutes on a huge text
+            continue
         problems += [Problem(where, message, reason) for message, reason in body_problems(version.body_markdown, article)]
     return problems
 
@@ -242,12 +250,28 @@ def problems_in_bodies(article: Article) -> list[Problem]:
 def body_problems(body: str, article: Article) -> list[tuple[str, str]]:
     """(message, fixed reason) for every problem of one body."""
     return [
+        *((message, "has invisible characters written as HTML entities") for message in hidden_entities(body)),
         *((message, "contains HTML, which is not allowed") for message in html_in_body(body)),
         *((message, NOT_A_SOURCE) for message in links_outside_sources(body, source_urls(article))),
         *((message, NOT_A_PLAIN_LINK) for message in links_in_other_forms(body)),
         *((message, "image placeholders do not match the images list")
           for message in image_problems(body, len(article.images))),
     ]
+
+
+def hidden_entities(body: str) -> list[str]:
+    """`&#8203;` is plain text here and an invisible character on the page. Looked for in code too: what is code for the
+    site is not always code for `CODE` (review 2026-12-23), and `U+200B` says the same thing."""
+    return [f"invisible character written as {entity}" for entity in ENTITY.findall(body)
+            if hidden_characters(entity_text(entity))]
+
+
+def entity_text(entity: str) -> str:
+    """As the site reads it: Python's own reading drops or changes the control characters."""
+    if not entity.startswith("&#"):
+        return unescape(entity)
+    number = int(entity[3:-1], 16) if entity[2] in "xX" else int(entity[2:-1])
+    return chr(number) if number <= 0x10FFFF else ""
 
 
 def html_in_body(body: str) -> list[str]:

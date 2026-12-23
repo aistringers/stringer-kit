@@ -267,3 +267,8 @@ def test_pace_takes_one_to_five(capsys):
     assert main(["pace", "3"], Door()) == OK and "3" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         main(["pace", "6"], Door())
+
+
+def test_the_closest_passage_has_no_invisible_characters():
+    found = cli.closest_passage("the chip is fastr than before", ["Today the chip is fas­ter than before, they said."])
+    assert found is not None and "­" not in found[0] and "faster" in found[0]

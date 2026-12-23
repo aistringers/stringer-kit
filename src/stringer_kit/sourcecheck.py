@@ -29,6 +29,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from stringer_kit.contract import shown
 from stringer_kit.fetch import READER_NOT_STARTED, Page, fetch
 
 SOURCES_PATH = Path(__file__).resolve().parent / "sources.json"
@@ -102,8 +103,8 @@ def on_domain(url: str, domains: frozenset[str]) -> bool:
 def normalized(text: str) -> str:
     """Case, quotes, dashes and spaces made uniform. Spaces next to punctuation are dropped: text pulled out of HTML
     often gets a space where an inline tag closes ("Game of the Year ." from `<a>Game of the Year</a>.`). Invisible
-    characters (soft hyphens, zero-width spaces: category Cf) are dropped: hyphenated pages are full of them."""
-    seen = text if text.isascii() else "".join(c for c in text if unicodedata.category(c) != "Cf")
+    characters (soft hyphens, zero-width spaces: `contract.is_hidden`) are dropped: hyphenated pages are full of them."""
+    seen = text.translate({ord(c): shown(c) for c in set(text) if shown(c) != c})
     spaced = " ".join(unicodedata.normalize("NFKC", seen).translate(QUOTES).casefold().split())
     return SPACE_AFTER_BRACKET.sub("", SPACE_BEFORE_PUNCTUATION.sub("", spaced))
 

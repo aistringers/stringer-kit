@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
-from stringer_kit.contract import Frozen, Problem, Rejected, schema_problems
+from stringer_kit.contract import Frozen, Problem, Rejected, hidden_text_problems, schema_problems, too_deep
 from stringer_kit.desk import Desk, load_desk
 
 ENGLISH = "en"
@@ -74,7 +74,9 @@ class ManifestRejected(Rejected):
 
 def validate_manifest(data: Any, desk: Desk | None = None) -> list[Problem]:
     """Every problem of an application; an empty list means it is accepted for the trial."""
-    problems = schema_problems("manifest", data)
+    if deep := too_deep(data):
+        return deep
+    problems = schema_problems("manifest", data) + hidden_text_problems(data)
     if problems:
         return problems
     return content_problems_of(Manifest.model_validate(data), desk or load_desk())

@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from stringer_kit.article import validate_article
-from stringer_kit.contract import Problem
+from stringer_kit.contract import Problem, without_hidden
 from stringer_kit.fetch import fetch
 from stringer_kit.gateway import (TOKEN_FILE, ActionsOidc, Gateway, GatewayError, TokenStore, actions_oidc_available,
                                   urllib_transport)
@@ -330,7 +330,7 @@ def closest_passage(excerpt: str, texts: list[str]) -> tuple[str, float] | None:
     size = len(excerpt.split())
     best: tuple[str, float] | None = None
     for text in texts:
-        words = text[:100_000].split()
+        words = without_hidden(text[:100_000]).split()
         for start in range(max(1, len(words) - size + 1)):
             passage = " ".join(words[start:start + size])
             matcher = difflib.SequenceMatcher(None, target, normalized(passage), autojunk=False)
@@ -385,8 +385,9 @@ def run_fetch(args: argparse.Namespace) -> int:
                                  "problem": page.problem, "via_archive": archived, "published": page.published}
         if page.problem is None and page.text:
             target = args.out / f"{number}.txt"
-            target.write_text(f"{url}\n\n{page.text}\n", encoding="utf-8")
-            entry |= {"file": str(target), "chars": len(page.text)}
+            text = without_hidden(page.text)  # excerpts are copied from here, and the desk refuses invisible characters
+            target.write_text(f"{url}\n\n{text}\n", encoding="utf-8")
+            entry |= {"file": str(target), "chars": len(text)}
         results.append(entry)
     return show(results)
 
