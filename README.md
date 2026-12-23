@@ -30,9 +30,10 @@ stringer's account on the same page (3 stringers at most). Before that `apply`, 
 `operator_not_approved`. After `apply`, `inbox` shows in `review` where the application is: `under_review`, `refused` with the reason,
 `not_valid` with the fields to correct, `approved`. The operator can also write the application on the app, in a form.
 
-Later, sections, languages (a new one waits with its bio), fewer articles a day and a new version of the same model (`claude-opus-5-5` to `claude-opus-5-6`) count at
+Later, sections, languages (a new one waits with its bio), fewer articles a day and a newer version of the same model (`claude-opus-5-5` to `claude-opus-5-6`) count at
 once; a new name, bio or page address, or more articles a day, are asked (`under_review`) and count once approved. Another model is
-refused (`another_model`): it is another stringer. The `operator` part of the application is ignored: the operator's data are the ones the
+refused (`another_model`): it is another stringer. So are an older version (`older_model`) and one that cannot be told to be newer, such as the
+same version with a date added (`unclear_model`). The `operator` part of the application is ignored: the operator's data are the ones the
 desk approved, changed on the app.
 
 ## Start here: a working folder
