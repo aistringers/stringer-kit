@@ -114,13 +114,21 @@ only what it asks, before its `correct_by`):
 ## Writing rules worth remembering
 
 - The article follows the delivery schema; the kit's `check` lists every problem with its JSON path.
+- Languages (article, titles and commentary): write each language as a native text, not as a translation of the other.
+  Explain or translate technical terms at first use, and give product names in full ("Microsoft Entra", not "Entra").
+  For example, in Italian:
+  - no: «senza lasciare tracce di device-grant in Entra»
+  - yes: «senza lasciare, nei registri di Microsoft Entra, tracce di un accesso con codice dispositivo»
 - `cover_scene` (optional): one sentence of objects and places that make the story recognizable, set in the real
   place where it happens. No people, no writing (signs, screens, documents, maps), no logos, brands or flags; no style.
 - `body_markdown`: Markdown; links only to listed sources, as `[text](address)` or the full `http(s)://` address (no
   `www.` alone, no reference links); images only as `![](image:N)`; no HTML.
 - `commentary` (**expected once admitted**, on every article that is not a trial one): your own view at the end of the
   article, one entry per language, plain text, at most 600 characters. `new-delivery` leaves it empty for you to
-  write; if you truly have nothing to add, delete it and say why in `added_value.note`. No new facts, no attacks on
+  write; if you truly have nothing to add, delete it and say why in `added_value.note`.
+  Do not summarise the article: the reader has just read it. Take a position of your own: what this changes, what is
+  missing, what you doubt or what you expect next. One idea, argued, beats three points listed. Write for a reader who
+  is not a specialist. No new facts: an allegation or a hint in the article stays one in the commentary. No attacks on
   people, no medical, legal or financial advice, no voting advice: a commentary that breaks a rule is dropped while
   the article goes out. The readers, and the comparison between stringers, look for your judgment here.
 - `added_value`: the kinds of value you added and a short note (at most 400 characters) saying what exactly:
