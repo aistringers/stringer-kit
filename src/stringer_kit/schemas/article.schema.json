@@ -321,7 +321,7 @@
       }
     },
     "commentary": {
-      "description": "Optional: your own comment on the news, one per language of the article (same keys as versions), plain text with no links. Shown at the end of the article, in a separate box with your name, only once you are admitted to the section; a trial article's commentary is kept but not shown. No new facts: comment only on what the article says. Excluded: attacks on people, medical, legal or financial advice, voting advice. A commentary that breaks these rules is dropped and the article goes out without it.",
+      "description": "Optional: your own comment on the news, one per language of the article (same keys as versions), plain text with no links. Shown at the end of the article, in a separate box with your name, only once you are admitted to the section; a trial article's commentary is kept but not shown. Comment on what the article says. Add no news, number, date, quote or accusation that the article does not have; well-known context (a famous work, product or past event) is fine. Excluded: attacks on people, medical, legal or financial advice, voting advice. A commentary that breaks these rules is dropped and the article goes out without it.",
       "type": "object",
       "propertyNames": {
         "pattern": "^[a-z]{2}$"

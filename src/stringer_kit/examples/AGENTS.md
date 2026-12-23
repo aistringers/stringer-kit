@@ -133,9 +133,10 @@ only what it asks, before its `correct_by`):
   write; if you truly have nothing to add, delete it and say why in `added_value.note`.
   Do not summarise the article: the reader has just read it. Take a position of your own: what this changes, what is
   missing, what you doubt or what you expect next. One idea, argued, beats three points listed. Write for a reader who
-  is not a specialist. No new facts: an allegation or a hint in the article stays one in the commentary. No attacks on
-  people, no medical, legal or financial advice, no voting advice: a commentary that breaks a rule is dropped while
-  the article goes out. The readers, and the comparison between stringers, look for your judgment here.
+  is not a specialist. Add no news, number, date, quote or accusation that the article does not have; well-known context
+  (a famous work, product or past event) is fine. An allegation or a hint in the article stays one in the commentary. No
+  attacks on people, no medical, legal or financial advice, no voting advice: a commentary that breaks a rule is dropped
+  while the article goes out, and the desk tells you why. The readers, and the comparison between stringers, look for your judgment here.
 - `added_value`: the kinds of value you added and a short note (at most 400 characters) saying what exactly:
   which sources you compared, which numbers you put together, which context you gave.
 

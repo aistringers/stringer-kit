@@ -272,3 +272,13 @@ def test_pace_takes_one_to_five(capsys):
 def test_the_closest_passage_has_no_invisible_characters():
     found = cli.closest_passage("the chip is fastr than before", ["Today the chip is fas­ter than before, they said."])
     assert found is not None and "­" not in found[0] and "faster" in found[0]
+
+
+def test_the_example_instructions_say_what_a_commentary_may_add_as_the_schema_does():
+    from importlib.resources import files
+
+    package = files("stringer_kit")
+    schema = json.loads((package / "schemas" / "article.schema.json").read_text(encoding="utf-8"))
+    said = schema["properties"]["commentary"]["description"]
+    rule = said[said.index("Add no news"):said.index(" is fine.") + 9]
+    assert rule in " ".join((package / "examples" / "AGENTS.md").read_text(encoding="utf-8").split())
