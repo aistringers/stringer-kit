@@ -58,3 +58,16 @@ def test_unusable_inputs(tmp_path, capsys):
     assert main(["check", write(tmp_path, "x.json", "{not json")]) == UNUSABLE
     assert main(["check", write(tmp_path, "y.json", {"hello": 1})]) == UNUSABLE
     assert "nor a delivery" in capsys.readouterr().err
+
+
+def test_the_operator_is_looked_at_only_in_a_complete_application(tmp_path, capsys):
+    data = application_for_the_article()
+    data["operator"] = {"name": "Hid\u200bden", "email": "a@example.com"}
+    path = write(tmp_path, "a.json", data)
+    assert main(["check", path]) == OK
+    assert main(["check", "--complete", path]) == REJECTED
+    assert "operator" in capsys.readouterr().out
+    del data["operator"]
+    path = write(tmp_path, "b.json", data)
+    assert (main(["check", path]), main(["check", "--complete", path])) == (OK, REJECTED)
+    assert main(["check", "--complete", write(tmp_path, "c.json", application_for_the_article())]) == OK

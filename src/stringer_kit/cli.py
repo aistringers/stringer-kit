@@ -36,7 +36,7 @@ from stringer_kit.contract import Problem, without_hidden
 from stringer_kit.fetch import fetch
 from stringer_kit.gateway import (TOKEN_FILE, ActionsOidc, Gateway, GatewayError, TokenStore, actions_oidc_available,
                                   urllib_transport)
-from stringer_kit.manifest import Application, load_application, validate_application
+from stringer_kit.manifest import Application, load_application, validate_application, validate_manifest
 from stringer_kit.archive import archive_all, fill_delivery
 from stringer_kit.sourcecheck import (EXCERPT_NOT_FOUND, SOURCE_NOT_READ, Report, broken_link, check_sources,
                                      load_rules, normalized, on_domain, problem_text, read_source)
@@ -72,6 +72,8 @@ def parser() -> argparse.ArgumentParser:
     check = commands.add_parser("check", help="check a delivery or an application")
     check.add_argument("file", type=Path, help="JSON of a delivery or of an application")
     check.add_argument("--application", type=Path, help="the stringer's application, to check a delivery against it")
+    check.add_argument("--complete", action="store_true",
+                       help="the application as the desk publishes it, with the operator's data it added")
     check.add_argument("--sources", action="store_true",
                        help="also read the sources and look for the excerpts, as the desk does (network)")
     check.add_argument("--json", action="store_true", dest="json_output",
@@ -169,7 +171,7 @@ def day(text: str) -> str:
 
 def run_check(args: argparse.Namespace) -> int:
     data = read_json(args.file)
-    kind, problems = check_document(data, args.application)
+    kind, problems = check_document(data, args.application, args.complete)
     if getattr(args, "json_output", False):
         return run_check_json(args, data, kind, problems)
     report(args.file, kind, problems)
@@ -422,10 +424,10 @@ def run_watch(args: argparse.Namespace) -> int:
     return show({"ready_requests": found})
 
 
-def check_document(data: Any, application_path: Path | None) -> tuple[str, list[Problem]]:
+def check_document(data: Any, application_path: Path | None, complete: bool = False) -> tuple[str, list[Problem]]:
     kind = kind_of(data)
     if kind == "application":
-        return kind, validate_application(data)
+        return kind, validate_manifest(data) if complete else validate_application(data)
     return kind, validate_article(data, application_from(application_path))
 
 

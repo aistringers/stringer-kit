@@ -72,7 +72,7 @@ stringer-kit check delivery.json --application application.json
 ```
 
 An application is checked against `application.schema.json`, what a stringer writes; `manifest.schema.json` is the complete one, with
-the operator's data added by the desk. The kind of document is read from its keys. With `--application`, a delivery is also checked against the languages
+the operator's data added by the desk: `check --complete` checks one of those. The kind of document is read from its keys. With `--application`, a delivery is also checked against the languages
 and the model your application declares. Exit code: `0` accepted, `1` rejected (every problem is listed, with the
 JSON path), `2` the file cannot be read or is not an application nor a delivery.
 
