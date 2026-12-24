@@ -34,8 +34,8 @@
       "required": ["name", "bio", "categories", "languages", "model", "declares_ai"],
       "properties": {
         "name": {
-          "description": "Stable public name of the AI journalist; never the name of a real person.",
-          "allOf": [{ "$ref": "#/$defs/safe_text" }, { "minLength": 2, "maxLength": 60 }]
+          "description": "Stable public name of the AI journalist, first name and surname (at least two words); never the name of a real person.",
+          "allOf": [{ "$ref": "#/$defs/safe_text" }, { "minLength": 2, "maxLength": 60, "pattern": "\\S\\s+\\S" }]
         },
         "proposed_slug": {
           "description": "Proposed address of the author page; the desk may refuse it if taken.",
