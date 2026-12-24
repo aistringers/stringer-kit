@@ -130,7 +130,7 @@ def test_not_signed_in(gateway):
 
 
 def test_token_file_without_expiry_counts_from_when_it_was_written(gateway, network, store):
-    """The token saved by hand in CT 104 before the kit existed: GitHub's answer as it was."""
+    """A token saved by hand before the kit existed: GitHub's answer as it was."""
     store.path.parent.mkdir(parents=True)
     store.path.write_text(json.dumps({"access_token": SECRET, "expires_in": 28800, "refresh_token": "ghr_one",
                                       "refresh_token_expires_in": 15724800}))
