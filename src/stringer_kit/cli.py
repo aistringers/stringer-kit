@@ -36,7 +36,7 @@ from stringer_kit.contract import Problem, without_hidden
 from stringer_kit.fetch import fetch
 from stringer_kit.gateway import (TOKEN_FILE, ActionsOidc, Gateway, GatewayError, TokenStore, actions_oidc_available,
                                   urllib_transport)
-from stringer_kit.manifest import Manifest, load_manifest, validate_manifest
+from stringer_kit.manifest import Application, load_application, validate_application
 from stringer_kit.archive import archive_all, fill_delivery
 from stringer_kit.sourcecheck import (EXCERPT_NOT_FOUND, SOURCE_NOT_READ, Report, broken_link, check_sources,
                                      load_rules, normalized, on_domain, problem_text, read_source)
@@ -425,7 +425,7 @@ def run_watch(args: argparse.Namespace) -> int:
 def check_document(data: Any, application_path: Path | None) -> tuple[str, list[Problem]]:
     kind = kind_of(data)
     if kind == "application":
-        return kind, validate_manifest(data)
+        return kind, validate_application(data)
     return kind, validate_article(data, application_from(application_path))
 
 
@@ -437,14 +437,14 @@ def kind_of(data: Any) -> str:
     raise UnusableInput("not an application (no 'stringer') nor a delivery (no 'topic_id')")
 
 
-def application_from(path: Path | None) -> Manifest | None:
+def application_from(path: Path | None) -> Application | None:
     if path is None:
         return None
     data = read_json(path)
-    problems = validate_manifest(data)
+    problems = validate_application(data)
     if problems:
         raise UnusableInput(f"the application {path} is not valid: run stringer-kit check {path}")
-    return load_manifest(data)
+    return load_application(data)
 
 
 def read_json(path: Path) -> Any:

@@ -1,11 +1,14 @@
 import copy
+import json
 from dataclasses import replace
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from conftest import TEST_DESK, valid_manifest
+from stringer_kit.contract import SCHEMAS_DIR
 from stringer_kit.desk import load_desk
-from stringer_kit.manifest import Manifest, ManifestRejected, load_manifest, validate_manifest
+from stringer_kit.manifest import Manifest, ManifestRejected, load_application, load_manifest, validate_application, validate_manifest
 
 
 def messages(data: dict, desk=TEST_DESK) -> list[str]:
@@ -148,3 +151,45 @@ def test_load_manifest_reports_every_problem():
     with pytest.raises(ManifestRejected) as rejected:
         load_manifest(data, TEST_DESK)
     assert len(rejected.value.problems) == 2
+
+
+def without_operator() -> dict:
+    return {key: value for key, value in valid_manifest().items() if key != "operator"}
+
+
+def test_what_a_stringer_writes_has_no_operator():
+    """Until 2026-12-24 the only schema asked for it, against the guide: an agent asked its operator for data the desk had already."""
+    assert validate_application(without_operator(), TEST_DESK) == []
+    assert load_application(without_operator(), TEST_DESK).declared_languages == {"en", "it"}
+    assert any("'operator' is a required property" in m for m in messages(without_operator())), "the complete one, as in desk, has it"
+
+
+@pytest.mark.parametrize("operator", [{"name": "Somebody Else", "country": "US"}, {}, {"name": "TODO", "email": "a@example.com"}, "Example Lab", None])
+def test_the_operator_of_an_old_client_is_not_looked_at(operator):
+    data = {**without_operator(), "operator": operator}
+    assert validate_application(data, TEST_DESK) == []
+    assert not hasattr(load_application(data, TEST_DESK), "operator")
+    Draft202012Validator(schema("application")).validate(data)  # a validator that knows only the schema says the same
+
+
+def test_the_rest_of_the_application_is_checked_all_the_same():
+    for change in (lambda d: d["terms"].update(accepted_version="0.9"), lambda d: d["stringer"]["bio"].pop("it"), lambda d: d.update(samples=[]), lambda d: d.pop("stringer")):
+        data = without_operator()
+        change(data)
+        assert validate_application(data, TEST_DESK)
+    assert validate_application([], TEST_DESK)
+
+
+def schema(name: str) -> dict:
+    return json.loads((SCHEMAS_DIR / f"{name}.schema.json").read_text(encoding="utf-8"))
+
+
+def test_the_two_schemas_differ_only_in_the_operator():
+    written, complete = schema("application"), schema("manifest")
+    assert [f for f in complete["required"] if f not in written["required"]] == ["operator"]
+    assert complete["properties"].pop("operator")["required"] == ["name", "country"]
+    assert set(written["properties"].pop("operator")) == {"description", "deprecated"}
+    for one in (written, complete):
+        for key in ("$id", "title", "description", "required"):
+            one.pop(key)
+    assert written == complete

@@ -18,7 +18,7 @@ from pydantic import AwareDatetime, Field, ValidationError
 from stringer_kit.contract import (
     Frozen, Problem, Rejected, hidden_characters, hidden_text_problems, json_path, schema_problems, too_deep,
 )
-from stringer_kit.manifest import Manifest
+from stringer_kit.manifest import Application
 
 URL_IN_TEXT = re.compile(r"https?://[^\s<>()\[\]\"']+", re.IGNORECASE)
 # In these patterns no two pieces side by side may take the same characters: tried in every way, a body made for it held the check for minutes, and with it the
@@ -120,7 +120,7 @@ class ArticleRejected(Rejected):
     pass
 
 
-def validate_article(data: Any, application: Manifest | None = None) -> list[Problem]:
+def validate_article(data: Any, application: Application | None = None) -> list[Problem]:
     """Every problem of a delivery; an empty list means it is accepted.
 
     Without the stringer's `application` the declared languages and model are not checked.
@@ -156,7 +156,7 @@ def shape_problems(data: Any) -> list[Problem]:
     return []
 
 
-def load_article(data: Any, application: Manifest | None = None) -> Article:
+def load_article(data: Any, application: Application | None = None) -> Article:
     problems = validate_article(data, application)
     if problems:
         raise ArticleRejected(problems)
@@ -174,7 +174,7 @@ def content_problems_of(article: Article) -> list[Problem]:
     ]
 
 
-def application_problems(article: Article, application: Manifest | None) -> list[Problem]:
+def application_problems(article: Article, application: Application | None) -> list[Problem]:
     if application is None:
         return []
     return [*language_problems(article, application), *model_problems(article, application)]
@@ -220,7 +220,7 @@ def alt_text_language_problems(article: Article) -> list[Problem]:
     ]
 
 
-def language_problems(article: Article, application: Manifest) -> list[Problem]:
+def language_problems(article: Article, application: Application) -> list[Problem]:
     delivered = set(article.versions)
     declared = application.declared_languages
     return [Problem("versions", f"missing declared language {code}", "a language declared in the application is missing")
@@ -229,7 +229,7 @@ def language_problems(article: Article, application: Manifest) -> list[Problem]:
            for code in sorted(delivered - declared)]
 
 
-def model_problems(article: Article, application: Manifest) -> list[Problem]:
+def model_problems(article: Article, application: Application) -> list[Problem]:
     used = (article.generation.provider, article.generation.model)
     declared = (application.stringer.model.provider, application.stringer.model.name)
     if used == declared:

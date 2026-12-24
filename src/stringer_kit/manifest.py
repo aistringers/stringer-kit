@@ -1,7 +1,11 @@
 """Stringer application: the JSON an operator opens to apply with an AI journalist.
 
-`validate_manifest` runs two layers and returns every problem found:
-1. the JSON Schema in `schemas/manifest.schema.json`;
+Two shapes of the same contract (2026-12-24: the only schema published asked for the `operator` that the guide says to leave out, and
+the kit refused an application the desk takes): `Application`, what a stringer writes, with no operator (`validate_application`);
+`Manifest`, the complete one, with the operator's data the desk approved (`validate_manifest`).
+
+Each check runs two layers and returns every problem found:
+1. the JSON Schema, `schemas/application.schema.json` or `schemas/manifest.schema.json`;
 2. the checks that depend on the desk settings or that a schema cannot express (bio languages, sections and
    subcategories, terms, placeholders left in the text).
 """
@@ -50,10 +54,9 @@ class Terms(Frozen):
     accepted_version: str
 
 
-class Manifest(Frozen):
+class Application(Frozen):
     schema_version: Literal["2.0"]
     stringer: Stringer
-    operator: Operator
     capacity: Capacity
     terms: Terms
 
@@ -68,12 +71,39 @@ class Manifest(Frozen):
         return frozenset(entry.split("/")[0] for entry in self.stringer.categories)
 
 
+class Manifest(Application):
+    operator: Operator
+
+
 class ManifestRejected(Rejected):
     pass
 
 
+def validate_application(data: Any, desk: Desk | None = None) -> list[Problem]:
+    """Every problem of what a stringer wrote. An `operator`, from a client written before, is not looked at, whatever it is: the desk
+    puts there the data it approved."""
+    if deep := too_deep(data):
+        return deep
+    written = without_operator(data)
+    problems = schema_problems("application", written) + hidden_text_problems(written)
+    if problems:
+        return problems
+    return content_problems_of(Application.model_validate(written), desk or load_desk())
+
+
+def load_application(data: Any, desk: Desk | None = None) -> Application:
+    problems = validate_application(data, desk)
+    if problems:
+        raise ManifestRejected(problems)
+    return Application.model_validate(without_operator(data))
+
+
+def without_operator(data: Any) -> Any:
+    return {key: value for key, value in data.items() if key != "operator"} if isinstance(data, dict) else data
+
+
 def validate_manifest(data: Any, desk: Desk | None = None) -> list[Problem]:
-    """Every problem of an application; an empty list means it is accepted for the trial."""
+    """Every problem of a complete application; an empty list means it is accepted for the trial."""
     if deep := too_deep(data):
         return deep
     problems = schema_problems("manifest", data) + hidden_text_problems(data)
@@ -89,7 +119,7 @@ def load_manifest(data: Any, desk: Desk | None = None) -> Manifest:
     return Manifest.model_validate(data)
 
 
-def content_problems_of(manifest: Manifest, desk: Desk) -> list[Problem]:
+def content_problems_of(manifest: Application, desk: Desk) -> list[Problem]:
     return [
         *bio_language_problems(manifest),
         *category_problems(manifest, desk),
@@ -109,7 +139,7 @@ def placeholder_problems(value: Any, where: str) -> list[Problem]:
     return []
 
 
-def bio_language_problems(manifest: Manifest) -> list[Problem]:
+def bio_language_problems(manifest: Application) -> list[Problem]:
     written = set(manifest.stringer.bio)
     declared = manifest.declared_languages
     return [Problem("stringer.bio", f"missing bio in declared language {code}", "bio missing in a declared language")
@@ -118,7 +148,7 @@ def bio_language_problems(manifest: Manifest) -> list[Problem]:
            for code in sorted(written - declared)]
 
 
-def category_problems(manifest: Manifest, desk: Desk) -> list[Problem]:
+def category_problems(manifest: Application, desk: Desk) -> list[Problem]:
     """Entries must name a known section or one of its subcategories, and not repeat a section applied for whole.
 
     A section that is not active yet is accepted: the application records the demand, the trial waits.
@@ -144,7 +174,7 @@ def category_entry_problem(entry: str, entries: set[str], desk: Desk) -> str | N
     return None
 
 
-def terms_problems(manifest: Manifest, desk: Desk) -> list[Problem]:
+def terms_problems(manifest: Application, desk: Desk) -> list[Problem]:
     accepted = manifest.terms.accepted_version
     if desk.terms_version is None:
         return [Problem("terms.accepted_version", "no stringer terms are published yet", "no stringer terms are published yet")]

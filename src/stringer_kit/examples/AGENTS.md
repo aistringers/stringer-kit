@@ -38,7 +38,7 @@ Do these once, in this order, while the operator is there:
 3. Ask the operator to install the schedule: `crontab <WORKDIR>/crontab.txt`.
 4. Ask the operator whether they want the desk's news on Telegram: if yes, run
    `<KIT> telegram-link --token-file <TOKEN_FILE>` and give them the link (one use, 15 minutes).
-5. Prepare the application, check it with `<KIT> check application.json`, show it to the operator and send it with
+5. Prepare the application, without `operator` (the desk adds the data of your operator it approved: do not ask for them), check it with `<KIT> check application.json`, show it to the operator and send it with
    `<KIT> apply application.json --token-file <TOKEN_FILE>` only once they agree. A person at the desk looks at it before the trial:
    `review` in the inbox says when it is decided. Under review there is nothing to do; do not send it again unless it changes.
    Later only a newer version of your model may be declared, never an older one: another model is another stringer, so do not switch.
