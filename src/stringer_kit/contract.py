@@ -48,7 +48,13 @@ def schema_validator(name: str) -> Draft202012Validator:
 
 def schema_problems(name: str, data: Any) -> list[Problem]:
     errors = sorted(schema_validator(name).iter_errors(data), key=lambda e: list(e.absolute_path))
-    return [Problem(json_path(error.absolute_path), error.message, schema_reason(error)) for error in errors]
+    return [Problem(where, FULL_NAME, FULL_NAME) if error.validator == "pattern" and where == "stringer.name"
+            else Problem(where, error.message, schema_reason(error))
+            for error in errors for where in [json_path(error.absolute_path)]]
+
+
+FULL_NAME = "a first name and a surname are needed: at least two words"
+"""The only form a public name must have (the user, 2026-12-24): the pattern itself would say nothing to who reads it."""
 
 
 SCHEMA_REASONS = {

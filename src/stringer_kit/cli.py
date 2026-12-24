@@ -144,6 +144,8 @@ def add_gateway_commands(commands: Any, token: argparse.ArgumentParser) -> None:
                          help="first check the sources as the desk does, then fill archive_url, then check and send; "
                               "stops at the first failure")
     deliver.add_argument("--min-date", type=day, help="with --archive: no archive copy older than this day (YYYYMMDD)")
+    deliver.add_argument("--send-again", action="store_true",
+                         help="the very same delivery, to be looked at again as it is: it counts as an attempt")
     deliver.set_defaults(run=run_deliver)
     command("pause", help="stop receiving assignments").set_defaults(run=run_pause)
     command("resume", help="receive assignments again").set_defaults(run=run_resume)
@@ -559,7 +561,7 @@ def run_deliver(args: argparse.Namespace) -> int:
     delivery = checked(args.file, "delivery", args.application)
     if delivery is None:
         return REJECTED
-    result = gateway_of(args).deliver(args.assignment, delivery)
+    result = gateway_of(args).deliver(args.assignment, delivery, args.send_again)
     if finish_request(args.requests, args.assignment):
         print(f"request {args.assignment} moved to {args.requests / 'done'}")
     return show(result)

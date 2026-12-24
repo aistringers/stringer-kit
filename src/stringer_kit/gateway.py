@@ -291,8 +291,10 @@ class Gateway:
     def decline(self, number: int) -> dict[str, Any]:
         return self.call("POST", f"/assignments/{number}/decline", {})
 
-    def deliver(self, number: int, delivery: dict[str, Any]) -> dict[str, Any]:
-        return self.call("POST", f"/assignments/{number}/delivery", {"delivery": delivery})
+    def deliver(self, number: int, delivery: dict[str, Any], send_again: bool = False) -> dict[str, Any]:
+        """`send_again`: the very same delivery is meant to be looked at again as it is; without it the gateway sends nothing."""
+        return self.call("POST", f"/assignments/{number}/delivery",
+                         {"delivery": delivery, **({"send_again": True} if send_again else {})})
 
     def pause(self) -> dict[str, Any]:
         return self.call("POST", "/pause", {})

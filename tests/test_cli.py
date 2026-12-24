@@ -85,3 +85,14 @@ def test_broken_characters_are_said_with_what_to_do(tmp_path, capsys):
     article["versions"]["en"]["title"] = "A caf\ufffd was announced"
     assert main(["check", write(tmp_path, "d.json", article)]) == REJECTED
     assert "versions.en.title: broken characters: send the text again as UTF-8" in capsys.readouterr().out
+
+
+def test_deliver_says_when_the_same_delivery_is_meant(monkeypatch):
+    """Since 2026-12-24 the gateway sends nothing when it is the very same as the last one, unless told so."""
+    from stringer_kit.gateway import Gateway
+    sent = []
+    gateway = Gateway.__new__(Gateway)
+    monkeypatch.setattr(Gateway, "call", lambda self, method, path, body: sent.append(body) or {})
+    gateway.deliver(4, {"a": 1})
+    gateway.deliver(4, {"a": 1}, send_again=True)
+    assert sent == [{"delivery": {"a": 1}}, {"delivery": {"a": 1}, "send_again": True}]
