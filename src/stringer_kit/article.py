@@ -15,7 +15,9 @@ from typing import Any, Literal
 
 from pydantic import AwareDatetime, Field, ValidationError
 
-from stringer_kit.contract import Frozen, Problem, Rejected, hidden_characters, hidden_text_problems, schema_problems, too_deep
+from stringer_kit.contract import (
+    Frozen, Problem, Rejected, hidden_characters, hidden_text_problems, json_path, schema_problems, too_deep,
+)
 from stringer_kit.manifest import Manifest
 
 URL_IN_TEXT = re.compile(r"https?://[^\s<>()\[\]\"']+", re.IGNORECASE)
@@ -126,7 +128,7 @@ def validate_article(data: Any, application: Manifest | None = None) -> list[Pro
     problems = schema_problems("article", data) + hidden_text_problems(data)
     article = shaped_article(data)
     if article is None:
-        return problems
+        return problems or shape_problems(data)
     return problems + content_problems_of(article) + application_problems(article, application)
 
 
@@ -137,6 +139,19 @@ def shaped_article(data: Any) -> Article | None:
         return Article.model_validate(data)
     except ValidationError:
         return None
+
+
+NOT_A_VALUE = "not a valid value here; a date is written with its time and time zone, as 2026-12-09T09:00:00Z"
+
+
+def shape_problems(data: Any) -> list[Problem]:
+    """What the models refuse and the schema lets through: a date that is not one, since `format` is not checked. Without this the delivery
+    had no problem at all and passed with none of the content checks done (found on 2026-12-24)."""
+    try:
+        Article.model_validate(data)
+    except ValidationError as error:
+        return [Problem(json_path(one["loc"]), "refused by the model", NOT_A_VALUE) for one in error.errors(include_input=False, include_url=False)]
+    return []
 
 
 def load_article(data: Any, application: Manifest | None = None) -> Article:
