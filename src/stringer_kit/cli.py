@@ -36,7 +36,7 @@ from stringer_kit.contract import Problem, without_hidden
 from stringer_kit.fetch import fetch
 from stringer_kit.gateway import (TOKEN_FILE, ActionsOidc, Gateway, GatewayError, TokenStore, actions_oidc_available,
                                   urllib_transport)
-from stringer_kit.manifest import Application, load_application, validate_application, validate_manifest
+from stringer_kit.manifest import Application, as_written, load_application, validate_application, validate_manifest
 from stringer_kit.archive import archive_all, fill_delivery
 from stringer_kit.sourcecheck import (EXCERPT_NOT_FOUND, SOURCE_NOT_READ, Report, broken_link, check_sources,
                                      load_rules, normalized, on_domain, problem_text, read_source)
@@ -428,7 +428,8 @@ def check_document(data: Any, application_path: Path | None, complete: bool = Fa
     kind = kind_of(data)
     if kind == "application":
         return kind, validate_manifest(data) if complete else validate_application(data)
-    return kind, validate_article(data, application_from(application_path))
+    application = application_from(application_path)
+    return kind, validate_article(data, application and as_written(data, application))
 
 
 def kind_of(data: Any) -> str:

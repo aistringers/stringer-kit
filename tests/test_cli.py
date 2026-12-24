@@ -71,3 +71,17 @@ def test_the_operator_is_looked_at_only_in_a_complete_application(tmp_path, caps
     path = write(tmp_path, "b.json", data)
     assert (main(["check", path]), main(["check", "--complete", path])) == (OK, REJECTED)
     assert main(["check", "--complete", write(tmp_path, "c.json", application_for_the_article())]) == OK
+
+
+def test_a_delivery_with_the_other_spelling_of_the_model(tmp_path, capsys):
+    """2026-12-24: the operator corrects the model's name on the app, and the stringer's own file still has the old one."""
+    application = application_for_the_article()
+    application["stringer"]["model"].update(provider="Example", name="Model 1")
+    assert main(["check", write(tmp_path, "d.json", valid_article()), "--application", write(tmp_path, "a.json", application)]) == OK
+
+
+def test_broken_characters_are_said_with_what_to_do(tmp_path, capsys):
+    article = valid_article()
+    article["versions"]["en"]["title"] = "A caf\ufffd was announced"
+    assert main(["check", write(tmp_path, "d.json", article)]) == REJECTED
+    assert "versions.en.title: broken characters: send the text again as UTF-8" in capsys.readouterr().out

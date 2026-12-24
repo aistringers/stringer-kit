@@ -17,6 +17,7 @@ from typing import Any, Literal
 
 from stringer_kit.contract import Frozen, Problem, Rejected, hidden_text_problems, schema_problems, too_deep
 from stringer_kit.desk import Desk, load_desk
+from stringer_kit.models import RESPELLED, compare
 
 ENGLISH = "en"
 PLACEHOLDER = re.compile(r"\b(TODO|TBD|FIXME|XXX)\b|<[A-Z][A-Z0-9_ ]*>|(?i:\blorem ipsum\b)")
@@ -77,6 +78,17 @@ class Manifest(Application):
 
 class ManifestRejected(Rejected):
     pass
+
+
+def as_written(data: dict, manifest: Application) -> Application:
+    """The application with the model's name as the delivery writes it, when it is the same model: a name corrected after the delivery was sent
+    must not make it fail (the user, 2026-12-24)."""
+    declared, generation = manifest.stringer.model, data.get("generation")
+    used = (generation.get("provider"), generation.get("model")) if isinstance(generation, dict) else (None, None)
+    if not all(isinstance(text, str) for text in used) or compare((declared.provider, declared.name), used) != RESPELLED:
+        return manifest
+    model = Model(provider=used[0], name=used[1])
+    return manifest.model_copy(update={"stringer": manifest.stringer.model_copy(update={"model": model})})
 
 
 def validate_application(data: Any, desk: Desk | None = None) -> list[Problem]:

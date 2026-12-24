@@ -83,6 +83,9 @@ def missing_fields(required: list[str], instance: Any) -> list[str]:
 
 
 HIDDEN = "has invisible characters: write it again without them"
+BROKEN_CHARACTER = "\ufffd"
+BROKEN = "broken characters: send the text again as UTF-8"
+"""What a letter becomes when its text is read in the wrong encoding: 17 were published in an Italian version (desk#133, 2026-12-24)."""
 MAX_DEPTH = 20
 """Our documents go down five or six levels."""
 BLANKS = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0")
@@ -152,11 +155,13 @@ def too_deep(data: Any) -> list[Problem]:
 
 
 def hidden_text_problems(data: Any) -> list[Problem]:
-    """Every text of a document, addresses included, whatever its shape."""
+    """Every text of a document, addresses included, whatever its shape: the characters nobody sees, and those that were lost on the way."""
     problems = []
     for path, value in every_value(data):
         if isinstance(value, str) and (found := sorted({f"U+{ord(c):04X}" for c in hidden_characters(value)})):
             problems.append(Problem(json_path(path), f"invisible characters: {', '.join(found[:5])}", HIDDEN))
+        if isinstance(value, str) and BROKEN_CHARACTER in value:
+            problems.append(Problem(json_path(path), f"{BROKEN} ({value.count(BROKEN_CHARACTER)} U+FFFD)", BROKEN))
     return problems
 
 
