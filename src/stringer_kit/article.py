@@ -21,11 +21,13 @@ from stringer_kit.contract import (
 from stringer_kit.manifest import Manifest
 
 URL_IN_TEXT = re.compile(r"https?://[^\s<>()\[\]\"']+", re.IGNORECASE)
-MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(([^)\s]*)[^)]*\)")
+# In these patterns no two pieces side by side may take the same characters: tried in every way, a body made for it held the check for minutes, and with it the
+# newsroom's run (review 2026-12-24; tests/test_article.py times them).
+MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(([^)\s]*)(?:\s[^)]*)?\)")
 MARKDOWN_LINK = re.compile(r"(?<!!)\[[^\]]*\]\(\s*<?([^)\s>]*)")
 LINK_TARGET = re.compile(r"\]\(\s*<?([^)\s>]*)")
 """Any target, whatever the text before it: with an escaped bracket in it (`[a\\]](//x)`) MARKDOWN_LINK sees nothing."""
-INLINE_LINK = re.compile(r"""\[[^\]]*\]\(\s*<?[^\s<>()]*>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)""")
+INLINE_LINK = re.compile(r"""\[[^\]]*\]\(\s*(?:(?:<?[^\s<>()]+>?(?:\s+(?:"[^"]*"|'[^']*'))?|(?<=\s)(?:"[^"]*"|'[^']*')|<>?|>)\s*)?\)""")
 """One address and at most a title in quotes: anything more between the parentheses is looked at as text."""
 BARE_ADDRESS = re.compile(r"(?<![^\W_])(?<![/.@-])(?:www\.[\w@-]+\.\w|ftp://\w)[^\s<>()\[\]\"']*", re.IGNORECASE)
 """What Hugo turns into a link without http(s)://."""
@@ -36,7 +38,7 @@ LINK_DEFINITION = re.compile(r"^[ \t]*(?:>[ \t]*|(?:[-*+:]|\d+[.)])[ \t]+|\[\^[^
 CODE = re.compile(r"^(`{3,}|~{3,})[^`\n]*\n.*?^\1[ \t]*$|(?<![\\`])`[^`\n]+`(?!`)", re.MULTILINE | re.DOTALL)
 """A closed fence at the start of a line, or a span on one line: never a link on the site."""
 IMAGE_PLACEHOLDER = re.compile(r"image:([0-9]+)")
-HTML_TAG = re.compile(r"<\s*/?\s*[a-zA-Z][^>]*>")
+HTML_TAG = re.compile(r"<\s*(?:/\s*)?[a-zA-Z][^>]*>")
 ENTITY = re.compile(r"&(?:#[0-9]{1,8}|#[xX][0-9a-fA-F]{1,8}|[A-Za-z][A-Za-z0-9]{1,40});")
 MAX_BODY = 15_000
 """As in the schema."""
