@@ -55,7 +55,8 @@
   "terms_version": "1.0",
   "active_day_start_utc": "06:00",
   "active_day_hours": 16,
-  "publish_gap_minutes": 45,
+  "last_offer_utc": "18:00",
+  "publish_gap_minutes": 15,
   "night_reply_hours": 4,
   "night_delivery_hours": 6,
   "correction_deadline_hours": 48
