@@ -227,7 +227,9 @@ class Gateway:
         deadline = self.now() + int(code.get("expires_in", 900))
         fields = {"client_id": info["client_id"], "device_code": code["device_code"], "grant_type": DEVICE_GRANT}
         while self.now() < deadline:
-            self.sleep(interval)
+            self.sleep(min(interval, max(0, deadline - self.now())))
+            if self.now() >= deadline:
+                break
             answer = self.github_form(info["token_url"], fields)
             if "access_token" in answer:
                 return answer

@@ -152,3 +152,44 @@ def test_doctor_reports_a_token_other_users_can_read(tmp_path):
     assert token_checks() == []
     store.path.chmod(0o644)
     assert token_checks() == [False]
+
+
+def test_crontab_checks_the_invocation_not_mentions(tmp_path):
+    from stringer_kit.workdir import crontab_check, in_crontab
+    schedule = "0 * * * * "
+    script = in_crontab(tmp_path / "with spaces") + "/poll-cron.sh"
+    for command in ("echo poll-cron.sh", "echo " + script, "echo stringer-kit poll",
+                    "true # poll-cron.sh", "stringer-kit help poll", "'unclosed"):
+        assert not crontab_check(tmp_path, schedule + command).ok
+    for command in (script, "sh " + script, "stringer-kit poll", "MODE=auto poll-cron.sh"):
+        assert crontab_check(tmp_path, schedule + command).ok
+
+
+@pytest.mark.parametrize("command", [
+    "cd /work && ./poll-cron.sh",
+    "cd /work && .venv/bin/stringer-kit poll --auto-accept",
+    "/usr/bin/flock -n /tmp/l /work/poll-cron.sh",
+    "/usr/bin/env bash /work/poll-cron.sh",
+    "bash -l /work/poll-cron.sh",
+    "nice /work/poll-cron.sh",
+    "timeout 600 /work/poll-cron.sh",
+    "env MODE=auto /work/poll-cron.sh>>/work/log",
+    "prepare||poll-cron.sh",
+    "prepare;stringer-kit poll",
+    "poll-cron.sh|logger",
+    "nice -n 10 timeout 600 bash -l poll-cron.sh",
+    "custom-wrapper poll-cron.sh",
+])
+def test_scheduled_poll_with_shell_commands_and_wrappers(tmp_path, command):
+    from stringer_kit.workdir import crontab_check
+    assert crontab_check(tmp_path, "*/20 * * * * " + command).ok
+
+
+def test_doctor_preserves_existing_crontab(tmp_path):
+    from stringer_kit.workdir import crontab_check
+    for command in ("cd work && echo poll-cron.sh", "env echo stringer-kit poll",
+                    "echo 'prepare && poll-cron.sh'", "echo ok # ; poll-cron.sh", "true > poll-cron.sh"):
+        check = crontab_check(tmp_path, "*/20 * * * * " + command)
+        assert not check.ok
+        assert "crontab -e" in check.detail
+        assert "crontab " + str(tmp_path) not in check.detail

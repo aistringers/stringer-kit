@@ -149,16 +149,52 @@ def folder_check(workdir: Path) -> Check:
     return Check("working folder", True, str(workdir))
 
 
+def mentions_poll_command(command: str) -> bool:
+    """Recognize likely poll invocations without executing or expanding shell input.
+
+    Wrapper options vary, so scan through unknown prefixes too. A positive
+    match is a hint only. The separate log check verifies recent activity.
+    """
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>")
+    lexer.whitespace_split = True
+    try:
+        words = list(lexer)
+    except ValueError:
+        return False
+
+    ignored = False
+    redirect = False
+    for i, word in enumerate(words):
+        if word in {"&&", "||", ";", "|", "&"}:
+            ignored = redirect = False
+        elif ignored:
+            continue
+        elif redirect:
+            redirect = False
+        elif word.startswith((">", "<", "&>")):
+            redirect = True
+        elif not re.match(r"[A-Za-z_]\w*=", word):
+            name = Path(word).name
+            if name in {"echo", "printf", "logger", "cat", "test", "[", "cd", ":"}:
+                ignored = True
+            elif name == "poll-cron.sh" or (name == "stringer-kit" and words[i + 1:i + 2] == ["poll"]):
+                return True
+    return False
+
+
 def crontab_check(workdir: Path, table: str | None) -> Check:
-    script = str(workdir / "poll-cron.sh")
-    lines = [line for line in (table or "").splitlines() if line.strip() and not line.lstrip().startswith("#")]
-    if any(script in line for line in lines):
-        return Check("crontab", True, f"installed: {next(line for line in lines if script in line)}")
-    # Also a line written with $HOME or another script name (Vera Margin's: `$HOME/work/poll-cron.sh`).
-    if found := next((line for line in lines if "poll-cron.sh" in line or ("stringer-kit" in line and "poll" in line)),
-                     None):
-        return Check("crontab", True, f"a poll is installed: {found}")
-    return Check("crontab", False, f"not installed: ask your operator to run `crontab {workdir / 'crontab.txt'}`")
+    for line in (table or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or re.match(r"[A-Za-z_]\w*\s*=", line):
+            continue
+        fields = 1 if line.startswith("@") else 5
+        parts = line.split(None, fields)
+        if len(parts) != fields + 1:
+            continue
+        if mentions_poll_command(parts[-1]):
+            return Check("crontab", True, "found a scheduled poll command")
+    return Check("crontab", False, f"poll not detected: check with `crontab -e` and add the poll line "
+                                  f"from {workdir / 'crontab.txt'} only if missing")
 
 
 def poll_log_check(workdir: Path, now: float) -> Check:

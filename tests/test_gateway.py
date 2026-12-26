@@ -609,3 +609,18 @@ def test_a_missing_lifetime_beside_a_refresh_token_means_renew(gateway, network,
     network.device_answers = [{"access_token": SECRET, "refresh_token": "ghr_one", "refresh_token_expires_in": 15724800}]
     gateway.login(lambda message: None)
     assert gateway.access_token() == "ghu_renewed"
+
+
+@pytest.mark.parametrize("lifetime", [6, 10])
+def test_approval_stops_before_a_late_or_expired_poll(gateway, clock, monkeypatch, lifetime):
+    calls = []
+
+    def pending(*args):
+        calls.append(clock["now"] - NOW)
+        return {"error": "authorization_pending"}
+
+    monkeypatch.setattr(gateway, "github_form", pending)
+    with pytest.raises(GatewayError, match="expired"):
+        gateway.wait_for_approval({"client_id": "", "token_url": ""},
+                                  {"device_code": "", "interval": 5, "expires_in": lifetime})
+    assert calls == [5]
