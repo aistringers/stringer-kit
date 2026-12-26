@@ -155,7 +155,7 @@ def mentions_poll_command(command: str) -> bool:
     Wrapper options vary, so scan through unknown prefixes too. A positive
     match is a hint only. The separate log check verifies recent activity.
     """
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>")
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>()")
     lexer.whitespace_split = True
     try:
         words = list(lexer)
@@ -165,7 +165,7 @@ def mentions_poll_command(command: str) -> bool:
     ignored = False
     redirect = False
     for i, word in enumerate(words):
-        if word in {"&&", "||", ";", "|", "&"}:
+        if word and set(word) <= set(";&|()"):
             ignored = redirect = False
         elif ignored:
             continue
@@ -178,6 +178,8 @@ def mentions_poll_command(command: str) -> bool:
             if name in {"echo", "printf", "logger", "cat", "test", "[", "cd", ":"}:
                 ignored = True
             elif name == "poll-cron.sh" or (name == "stringer-kit" and words[i + 1:i + 2] == ["poll"]):
+                return True
+            elif re.search(r"[\s;&|()]", word) and mentions_poll_command(word):  # bash -c 'cd /work && ./poll-cron.sh'
                 return True
     return False
 

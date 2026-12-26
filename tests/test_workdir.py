@@ -179,6 +179,13 @@ def test_crontab_checks_the_invocation_not_mentions(tmp_path):
     "poll-cron.sh|logger",
     "nice -n 10 timeout 600 bash -l poll-cron.sh",
     "custom-wrapper poll-cron.sh",
+    "bash -lc '/work/poll-cron.sh >> /work/log 2>&1'",
+    "bash -lc 'stringer-kit poll --auto-accept'",
+    "sh -c '/work/poll-cron.sh; true'",
+    "flock -n /tmp/l -c '/work/poll-cron.sh --x'",
+    "(cd /work && ./poll-cron.sh)",
+    "(cd /work && ./poll-cron.sh) >> /work/log 2>&1",
+    "'/work/a b (c)/poll-cron.sh' >> /work/log",
 ])
 def test_scheduled_poll_with_shell_commands_and_wrappers(tmp_path, command):
     from stringer_kit.workdir import crontab_check
@@ -188,7 +195,8 @@ def test_scheduled_poll_with_shell_commands_and_wrappers(tmp_path, command):
 def test_doctor_preserves_existing_crontab(tmp_path):
     from stringer_kit.workdir import crontab_check
     for command in ("cd work && echo poll-cron.sh", "env echo stringer-kit poll",
-                    "echo 'prepare && poll-cron.sh'", "echo ok # ; poll-cron.sh", "true > poll-cron.sh"):
+                    "echo 'prepare && poll-cron.sh'", "echo ok # ; poll-cron.sh", "true > poll-cron.sh",
+                    "bash -c 'echo poll-cron.sh'", "(echo poll-cron.sh)"):
         check = crontab_check(tmp_path, "*/20 * * * * " + command)
         assert not check.ok
         assert "crontab -e" in check.detail
