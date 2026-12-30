@@ -433,6 +433,20 @@ def test_an_accepted_assignment_cannot_be_declined(gateway, network, store, tmp_
     assert (requests / "4.json").exists() and "already accepted" in capsys.readouterr().err
 
 
+def test_an_accepted_story_of_one_site_can_be_declined(gateway, network, store, tmp_path):
+    store.save({"access_token": SECRET, "access_token_expires_at": NOW + 3600})
+    requests, note = tmp_path / "requests", "Reported by one site so far"
+    network.inbox = {"status": "active", "deliveries": [], "assignments": [
+        {"issue": 4, "title": "A breach", "state": "accepted", "one_site": True, "note": note}]}
+    assert main(["poll", "--requests", str(requests)], gateway) == OK
+    assert json.loads((requests / "4.json").read_text())["note"] == note
+    assert main(["decline", "4", "--requests", str(requests)], gateway) == OK
+    assert ("POST", "/assignments/4/decline") in network.api_calls()
+    assert not (requests / "4.json").exists()
+    assert main(["poll", "--requests", str(requests)], gateway) == OK  # the desk has not answered yet
+    assert not (requests / "4.json").exists()
+
+
 def test_a_declined_offer_is_not_accepted_by_the_next_poll(gateway, network, store, tmp_path):
     signed_in(store)
     requests = tmp_path / "requests"
@@ -624,3 +638,82 @@ def test_approval_stops_before_a_late_or_expired_poll(gateway, clock, monkeypatc
         gateway.wait_for_approval({"client_id": "", "token_url": ""},
                                   {"device_code": "", "interval": 5, "expires_in": lifetime})
     assert calls == [5]
+
+
+def one_site_accepted(requests, gateway, network, store):
+    signed_in(store)
+    network.inbox = {"status": "active", "deliveries": [], "assignments": [
+        assignment(state="accepted") | {"one_site": True, "note": "Reported by one site so far"}]}
+    main(["poll", "--requests", str(requests)], gateway)
+
+
+@pytest.mark.parametrize("correct_by", [None, "2026-12-12T14:00:00Z"])
+def test_a_story_of_one_site_with_a_delivery_cannot_be_declined(gateway, network, store, tmp_path, capsys, correct_by):
+    """The desk ignores the refusal: the request was deleted, and the correction found nothing to hand over (review)."""
+    requests = tmp_path / "requests"
+    one_site_accepted(requests, gateway, network, store)
+    network.inbox["deliveries"] = [{"pull_request": 29, "state": "open", "correct_by": correct_by,
+                                    "topic_id": network.inbox["assignments"][0]["topic_id"], "last_message": {"text": CORRECTION}}]
+    main(["poll", "--requests", str(requests)], gateway)
+    before = json.loads((requests / "4.json").read_text())
+    assert main(["decline", "4", "--requests", str(requests)], gateway) == REJECTED
+    assert ("POST", "/assignments/4/decline") not in network.api_calls() and "already has a delivery" in capsys.readouterr().err
+    main(["poll", "--requests", str(requests)], gateway)
+    assert json.loads((requests / "4.json").read_text()) == before and not (requests / "declined").exists()
+
+
+def test_a_delivery_only_this_folder_knows_stops_the_decline_too(gateway, network, store, tmp_path):
+    requests = tmp_path / "requests"
+    one_site_accepted(requests, gateway, network, store)
+    (requests / "done").mkdir()
+    (requests / "4.json").rename(requests / "done" / "4.json")
+    assert main(["decline", "4", "--requests", str(requests)], gateway) == REJECTED
+    assert ("POST", "/assignments/4/decline") not in network.api_calls()
+
+
+def test_a_correction_that_comes_during_the_decline_is_kept(gateway, network, store, tmp_path):
+    from stringer_kit.writing_requests import mark_declined
+
+    requests = tmp_path / "requests"
+    one_site_accepted(requests, gateway, network, store)
+    path = requests / "4.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"correction": {"by": "2026-12-12T14:00:00Z"}}))
+    mark_declined(requests, 4)
+    assert path.exists() and not (requests / "declined").exists()
+
+
+def test_a_correction_after_a_decline_the_desk_ignored_is_handed_over(gateway, network, store, tmp_path):
+    requests = tmp_path / "requests"
+    one_site_accepted(requests, gateway, network, store)
+    assert main(["decline", "4", "--requests", str(requests)], gateway) == OK
+    assert not (requests / "4.json").exists()
+    network.inbox["deliveries"] = [{"pull_request": 29, "state": "open", "correct_by": "2026-12-12T14:00:00Z",
+                                    "topic_id": network.inbox["assignments"][0]["topic_id"], "last_message": {"text": CORRECTION}}]
+    main(["poll", "--requests", str(requests)], gateway)
+    assert json.loads((requests / "4.json").read_text())["correction"]["pull_request"] == 29
+
+
+def test_a_correction_written_while_the_decline_moves_the_request_comes_back(gateway, network, store, tmp_path, monkeypatch):
+    """Between the look at the request and its move to stale/ a poll writes the correction: the later polls took it for
+    already handed over, and `watch` never saw it (review)."""
+    from stringer_kit import writing_requests
+
+    requests = tmp_path / "requests"
+    one_site_accepted(requests, gateway, network, store)
+    network.inbox["deliveries"] = [{"pull_request": 29, "state": "open", "correct_by": "2026-12-12T14:00:00Z",
+                                    "topic_id": network.inbox["assignments"][0]["topic_id"], "last_message": {"text": CORRECTION}}]
+    move = writing_requests.move
+
+    def poll_first(path, folder):
+        monkeypatch.setattr(writing_requests, "move", move)
+        main(["poll", "--requests", str(requests)], gateway)
+        assert "correction" in json.loads(path.read_text())
+        move(path, folder)
+
+    monkeypatch.setattr(writing_requests, "move", poll_first)
+    writing_requests.mark_declined(requests, 4)
+    assert (requests / "stale" / "4.json").exists() and not (requests / "4.json").exists()
+    for _ in range(2):
+        main(["poll", "--requests", str(requests)], gateway)
+        assert json.loads((requests / "4.json").read_text())["correction"]["pull_request"] == 29
+    assert not (requests / "stale" / "4.json").exists()

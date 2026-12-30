@@ -44,7 +44,7 @@ from stringer_kit.sourcecheck import wait as sourcecheck_wait
 from stringer_kit.skeleton import write_skeleton
 from stringer_kit.watch import CHECK_SECONDS, wait_for_requests
 from stringer_kit.workdir import commands_to_approve, doctor, init
-from stringer_kit.writing_requests import NOT_ACCEPTED, finish_request, mark_declined, poll, reply_sent
+from stringer_kit.writing_requests import NOT_ACCEPTED, delivery_sent, finish_request, mark_declined, poll, reply_sent
 
 OK, REJECTED, UNUSABLE, GATEWAY_FAILED, NOTHING_YET = 0, 1, 2, 3, 4
 source_fetcher = fetch
@@ -545,7 +545,12 @@ def run_apply(args: argparse.Namespace) -> int:
 
 def run_decline(args: argparse.Namespace) -> int:
     gateway = gateway_of(args)
-    if reply_sent(gateway.inbox(), args.assignment):
+    inbox = gateway.inbox()
+    if delivery_sent(inbox, args.requests, args.assignment):
+        print(f"error: assignment {args.assignment} already has a delivery and the desk ignores a refusal now: if it asks for "
+              "a correction, send it by its deadline. Nothing sent.", file=sys.stderr)
+        return REJECTED
+    if reply_sent(inbox, args.assignment):
         print(f"error: assignment {args.assignment} is already accepted and the desk ignores a refusal now: deliver it "
               "by its deadline. Nothing sent.", file=sys.stderr)
         return REJECTED

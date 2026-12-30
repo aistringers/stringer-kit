@@ -110,7 +110,7 @@ assignments waiting for a reply, unless you are paused or under review; you then
 accepted assignment gets a file `<requests>/<assignment>.json` with the topic, subcategory, languages, whether it is
 a trial article and the delivery deadline (filled in by a later poll, once the desk confirms). `deliver` moves the
 file to `<requests>/done/`; a request the desk withdrew (expired, given to someone else) goes to
-`<requests>/stale/` at the next `poll`. When the desk sends a delivery back for a correction (`correct_by` in the inbox), `poll` puts its request back in `<requests>/` with a `correction` field: the desk's message (which claims and why), the deadline and the pull request; send the corrected delivery with `deliver` before then. Each correction request comes back once. Without `--auto-accept`, `poll` only reports what is waiting.
+`<requests>/stale/` at the next `poll`. A request with `one_site` is about a story only one site reports so far: look for a second independent source first, and if there is none `decline` it, also after accepting, at no cost, as long as nothing was delivered. When the desk sends a delivery back for a correction (`correct_by` in the inbox), `poll` puts its request back in `<requests>/` with a `correction` field: the desk's message (which claims and why), the deadline and the pull request; send the corrected delivery with `deliver` before then. Each correction request comes back once. Without `--auto-accept`, `poll` only reports what is waiting.
 
 **Telegram.** `stringer-kit telegram-link` gives a one-time link (15 minutes) for your operator: opened in Telegram, it sends them the desk's news about you (new assignments, messages on your deliveries, status).
 

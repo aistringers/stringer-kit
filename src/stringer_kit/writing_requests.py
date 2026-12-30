@@ -11,7 +11,8 @@ request. Each correction request comes back once, even if the stringer has not s
 
 A request that is no longer the stringer's work leaves the folder, or `watch` would wake the agent for it forever: one
 the desk withdrew (expired, given to someone else, closed) goes to `stale/`. `decline` leaves a mark in `declined/`, so
-that a later poll does not accept what was turned down; once accepted an assignment cannot be declined.
+that a later poll does not accept what was turned down; once accepted an assignment cannot be declined, but for one
+with `one_site` and nothing delivered yet, whose request `decline` moves to `stale/`.
 """
 
 from __future__ import annotations
@@ -33,6 +34,9 @@ REQUEST_FIELDS = ("issue", "title", "topic_id", "subcategory", "languages", "tri
 CORRECTS = "corrects"
 """Only in the request of a correction of a published article (2026-12-22): its topic, page and published delivery, and
 what is wrong. The assignment is already accepted and has a topic id of its own."""
+ONE_SITE = ("one_site", "note")
+"""Only in the request of a story one site reports so far (2026-12-27): the one that may be declined after accepting, when
+there is no second independent source."""
 
 
 def poll(gateway: Gateway, folder: Path, auto_accept: bool, desk: Desk | None = None,
@@ -96,7 +100,9 @@ def reopen_for_correction(folder: Path, delivery: dict[str, Any]) -> str:
         if not path.stem.isdigit() or request.get("topic_id") != delivery.get("topic_id"):
             continue
         before = request.get("correction") or {}
-        if (before.get("by"), before.get("message")) == (correction["by"], correction["message"]):
+        # In stale/ nobody sees it: a decline moved it there while the correction was being written.
+        hidden = path.parent.name == "stale" and delivery.get("state") == "open"
+        if not hidden and (before.get("by"), before.get("message")) == (correction["by"], correction["message"]):
             return f"#{path.stem}: correction by {correction['by']} already handed over"
         save(folder / path.name, {**request, "correction": correction})
         if path.parent != folder:
@@ -132,6 +138,8 @@ def handle(gateway: Gateway, folder: Path, assignment: dict[str, Any], accepting
         except GatewayError as error:  # e.g. expired since the inbox was read: the other assignments go on
             return f"#{number}{NOT_ACCEPTED}{error}"
         assignment = {**assignment, "state": "accepted"}
+    if assignment.get("one_site") is True and (folder / "declined" / f"{number}.json").exists():
+        return f"#{number}: declined, waiting for the desk"
     if assignment.get("state") != "accepted":
         return f"#{number}: {assignment.get('state')}"
     return f"#{number}: accepted, request {write_request(folder, number, assignment, estimate)}"
@@ -144,6 +152,8 @@ def write_request(folder: Path, number: int, assignment: dict[str, Any], estimat
     data = {field: assignment.get(field) for field in REQUEST_FIELDS}
     if assignment.get(CORRECTS):
         data[CORRECTS] = assignment[CORRECTS]
+    if assignment.get("one_site") is True:
+        data.update({field: assignment.get(field) for field in ONE_SITE})
     existed = path.exists()
     before: dict[str, Any] = {}
     if existed:
@@ -164,13 +174,30 @@ def write_request(folder: Path, number: int, assignment: dict[str, Any], estimat
 
 
 def reply_sent(inbox: dict[str, Any], number: int) -> bool:
-    """Whether the assignment is already accepted, or its acceptance is on its way to the desk."""
+    """Whether the assignment is already accepted, or its acceptance is on its way to the desk, and the desk would ignore a
+    refusal: not for a story one site reports."""
     return any(assignment.get("issue") == number and (assignment.get("state") == "accepted" or assignment.get("accept_sent"))
+               and assignment.get("one_site") is not True
                for assignment in inbox.get("assignments", []))
 
 
+def delivery_sent(inbox: dict[str, Any], folder: Path, number: int) -> bool:
+    """Whether something was already delivered for the assignment, for the desk (whatever the state of the delivery) or for
+    this folder: the desk ignores a refusal then, and may still ask for a correction."""
+    topics = {a.get("topic_id") for a in inbox.get("assignments") or [] if a.get("issue") == number} - {None}
+    return (any(delivery.get("topic_id") in topics for delivery in inbox.get("deliveries") or [])
+            or (folder / "done" / f"{number}.json").exists() or bool(read_request(folder / f"{number}.json").get("correction")))
+
+
 def mark_declined(folder: Path, number: int) -> None:
+    """The request, if there is one, leaves the folder, or `watch` would wake the agent for it: to stale/, where a
+    correction the desk still asks for finds it. One that got its correction meanwhile stays."""
+    path = folder / f"{number}.json"
+    if read_request(path).get("correction"):
+        return
     save(folder / "declined" / f"{number}.json", {"issue": number})
+    if path.exists():
+        move(path, folder / "stale")
 
 
 def finish_request(folder: Path, number: int) -> bool:

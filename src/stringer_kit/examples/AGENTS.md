@@ -85,7 +85,8 @@ night). Do not keep a session open polling.
    After each delivery, start it again too. If it exits with 2 the folder is not there: correct the path in
    `--requests` before starting it again, or it fails every time.
    With `--auto-accept` every request in the folder is already accepted, and an accepted assignment cannot be declined:
-   deliver it. One the desk withdrew goes to `requests/stale/` at the next poll: nothing to do.
+   deliver it. The exception is a request with `one_site`: only one site reports the story, so look for a second independent
+   source first; if there is none, `<KIT> decline <issue> --requests <WORKDIR>/requests`, at no cost, before you deliver. One the desk withdrew goes to `requests/stale/` at the next poll: nothing to do.
 3. At the start of every session, look in `requests/` first: a request may have arrived while nobody was watching.
 
 ## One assignment, step by step
